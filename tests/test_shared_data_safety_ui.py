@@ -904,6 +904,93 @@ def test_configuration_entry_refreshes_rule_lists(qt_app, store, monkeypatch):
     window.close()
 
 
+def test_configuration_entry_refreshes_lists_but_keeps_rule_edits(
+    qt_app, store, monkeypatch
+):
+    """Вход в «Конфигурацию» с несохранёнными строками: списки свежие, набранное цело."""
+
+    from oplata.app import IDX_DATA, IDX_RECEIPTS, MainWindow
+    from oplata.models import RoutingRule
+    from oplata.statement_match import TARGET_SUPPLIERS
+
+    window = MainWindow(store)
+    window.autosave_on_exit = False
+    window.show()
+
+    def unlock():
+        window._config_unlocked = True
+        return True
+
+    monkeypatch.setattr(window, "_ask_config_password", unlock)
+    window.show_page(IDX_DATA)
+    store.data.routing_rules.append(
+        RoutingRule(
+            unp="123456789",
+            name="ГУ МФ",
+            words=["налог"],
+            target=TARGET_SUPPLIERS,
+            counterparty_id="p1",
+        )
+    )
+    window.data_view._load_routing_rules()
+    # Человек начал править строку — и не сохранил.
+    window.data_view._rule_rows[0]["words"].setText("налог взносы")
+    assert window.data_view.routing_rows_dirty()
+
+    # Карточка появилась, вход в конфигурацию: список «Куда» свежий,
+    # а набранная фраза не потеряна.
+    store.data.suppliers.append(
+        Counterparty(name="ГУ МФ", unp="123456789", id="p1")
+    )
+    window.show_page(IDX_RECEIPTS)
+    window.show_page(IDX_DATA)
+    rows = window.data_view._rule_rows
+    assert len(rows) == 1
+    assert rows[0]["words"].text() == "налог взносы"
+    assert rows[0]["target"].findData("suppliers|p1") >= 0
+    window.close()
+
+
+def test_rule_row_placeholder_survives_list_refill(qt_app, store, monkeypatch):
+    """Смена УНП/направления не подставляет молча первую карточку вместо «не найдена»."""
+
+    from oplata.app import IDX_DATA, MainWindow
+    from oplata.models import RoutingRule
+    from oplata.statement_match import TARGET_SUPPLIERS
+
+    window = MainWindow(store)
+    window.autosave_on_exit = False
+    window.show()
+
+    def unlock():
+        window._config_unlocked = True
+        return True
+
+    monkeypatch.setattr(window, "_ask_config_password", unlock)
+    window.show_page(IDX_DATA)
+    # Карточки, которую называет правило, в базе нет — строка показывает
+    # «не найдена».
+    store.data.routing_rules.append(
+        RoutingRule(
+            unp="123456789",
+            name="ГУ МФ",
+            words=["налог"],
+            target=TARGET_SUPPLIERS,
+            counterparty_id="p1",
+        )
+    )
+    window.data_view._load_routing_rules()
+    row = window.data_view._rule_rows[0]
+    assert row["target"].currentData() == ""
+
+    # Пересборка списка (смена направления) должна сохранить «не найдена»:
+    # раньше первым пунктом молча становилась карточка из нового списка.
+    row["direction"].setCurrentIndex(1)
+    assert row["target"].currentData() == ""
+    assert row["target"].currentText().startswith("— карточка не найдена")
+    window.close()
+
+
 def test_configuration_entry_keeps_unsaved_rule_edits(qt_app, store, monkeypatch):
     """Несохранённые строки правил переживают уход и возврат в конфигурацию."""
 

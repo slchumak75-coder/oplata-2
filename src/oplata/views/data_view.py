@@ -657,6 +657,10 @@ class DataView(QWidget):
             "direction": direction_combo,
             "target": combo,
             "original_rule": rule,
+            # Выбрана ли карточка «Куда» явно (человеком или
+            # автоподстановкой правила): только такой выбор защищаем
+            # «не найдена», когда его карточка пропала из списка.
+            "target_picked": False,
         }
         remove_btn.clicked.connect(lambda: self._remove_rule_row(entry))
         unp_edit.textChanged.connect(lambda: self._refill_targets(entry))
@@ -672,7 +676,7 @@ class DataView(QWidget):
             lambda _index: self._mark_routing_dirty()
         )
         combo.currentIndexChanged.connect(
-            lambda _index: self._mark_routing_dirty()
+            lambda _index: (self._mark_routing_dirty(), self._mark_target_picked(entry))
         )
         self._rule_rows.append(entry)
         self._rules_box.addWidget(widget)
@@ -702,6 +706,9 @@ class DataView(QWidget):
                 # первым пунктом при следующем сохранении правил.
                 combo.insertItem(0, "— карточка не найдена, выберите —", "")
                 combo.setCurrentIndex(0)
+            # Автоподстановка правила — явный выбор строки: при следующей
+            # пересборке списка его защищает подпись «не найдена».
+            entry["target_picked"] = True
         return entry
 
     def _remove_rule_row(self, entry: dict) -> None:
@@ -776,23 +783,51 @@ class DataView(QWidget):
         """Пересобрать список «Куда» под УНП и направление правила."""
 
         combo = entry["target"]
-        current = combo.currentData()
+        index_before = combo.currentIndex()
+        current = combo.currentData() if index_before >= 0 else None
+        was_placeholder = index_before >= 0 and current == ""
         unp = entry["unp"].text().strip()
         direction = entry["direction"].currentData() or OUTGOING
         combo.blockSignals(True)
         combo.clear()
         for target, key, label in self._candidate_cards(unp, direction):
             combo.addItem(label, f"{target}|{key}")
-        if current:
-            index = combo.findData(current)
-            if index >= 0:
-                combo.setCurrentIndex(index)
+        found = combo.findData(current) if current else -1
+        if found >= 0:
+            combo.setCurrentIndex(found)
+        elif was_placeholder or (current and entry.get("target_picked")):
+            # Прежнего явного выбора больше нет (карточку переименовали,
+            # УНП или направление не подходят) — честно показываем
+            # «не найдена», а не молча подставляем первую карточку.
+            # Новый ряд без выбора остаётся с первым пунктом списка.
+            combo.insertItem(0, "— карточка не найдена, выберите —", "")
+            combo.setCurrentIndex(0)
         combo.blockSignals(False)
+
+    def refresh_rule_lists(self) -> None:
+        """Свежие списки «Куда»: на входе в «Конфигурацию» и после выписки.
+
+        Чистые строки перечитываются из файла целиком — со всеми
+        карточками и видами оплаты, появившимися после построения
+        панели. В несохранённых строках перезаливаются только списки:
+        набранное человеком не теряется.
+        """
+
+        if not self.routing_rows_dirty():
+            self._load_routing_rules()
+            return
+        for entry in list(self._rule_rows):
+            self._refill_targets(entry)
 
     def _mark_routing_dirty(self) -> None:
         """Запомнить: в строках правил есть несохранённые правки."""
 
         self._routing_dirty = True
+
+    def _mark_target_picked(self, entry: dict) -> None:
+        """Запомнить: «Куда» выбрано явно (человеком или автоподстановкой)."""
+
+        entry["target_picked"] = True
 
     def routing_rows_dirty(self) -> bool:
         """Есть ли несохранённые правки в строках правил."""

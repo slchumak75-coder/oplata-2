@@ -832,6 +832,10 @@ class MainWindow(QMainWindow):
             on_imported=self._after_statement_import,
         )
         dialog.exec()
+        # В выписке могли создать карточку поставщика, покупателя или
+        # вида оплаты — списки «Куда» в открытой «Конфигурации» должны
+        # её увидеть без перезапуска программы.
+        self.data_view.refresh_rule_lists()
 
     def _check_statement_base(self, statement) -> bool:
         """Выписка этой базы? Нет — предложить переключить (v0.56.0)."""
@@ -1719,11 +1723,11 @@ class MainWindow(QMainWindow):
         # бездействия — пароль не останется висеть открытым.
         if index == IDX_DATA and self._config_unlocked:
             # Списки «Куда» в строках правил собираются один раз и не
-            # видят карточки/виды оплаты, добавленные на других вкладках,
-            # — пока программу не перезапустят (замечание администратора).
-            # На входе перечитываем правила, если строки чистые.
-            if entering_config and not self.data_view.routing_rows_dirty():
-                self.data_view._load_routing_rules()
+            # видят карточки/виды оплаты, созданные после построения
+            # панели, — пока программу не перезапустят (замечание
+            # администратора). На входе списки всегда свежие.
+            if entering_config:
+                self.data_view.refresh_rule_lists()
             self._start_config_timer()
         elif getattr(self, "_config_timer", None) is not None:
             self._config_timer.stop()
