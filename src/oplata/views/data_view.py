@@ -567,6 +567,10 @@ class DataView(QWidget):
         actions.addWidget(self.routing_save_btn)
         layout.addLayout(actions)
 
+        # Строки правил живут до перезапуска: вход в «Конфигурацию»
+        # пересобирает их (со свежими списками «Куда»), только когда
+        # в строках нет несохранённых правок.
+        self._routing_dirty = False
         self._load_routing_rules()
 
     def _fit_unp_width(self, field: QLineEdit) -> None:
@@ -659,6 +663,17 @@ class DataView(QWidget):
         direction_combo.currentIndexChanged.connect(
             lambda _index: self._refill_targets(entry)
         )
+        # Любая правка строки — «незаконченное сохранение»: вход в
+        # «Конфигурацию» не должен пересобирать строки и стирать её.
+        name_edit.textChanged.connect(lambda _t: self._mark_routing_dirty())
+        unp_edit.textChanged.connect(lambda _t: self._mark_routing_dirty())
+        words_edit.textChanged.connect(lambda _t: self._mark_routing_dirty())
+        direction_combo.currentIndexChanged.connect(
+            lambda _index: self._mark_routing_dirty()
+        )
+        combo.currentIndexChanged.connect(
+            lambda _index: self._mark_routing_dirty()
+        )
         self._rule_rows.append(entry)
         self._rules_box.addWidget(widget)
 
@@ -694,6 +709,7 @@ class DataView(QWidget):
 
         if entry not in self._rule_rows:
             return
+        self._mark_routing_dirty()
         self._rule_rows.remove(entry)
         self._rules_box.removeWidget(entry["widget"])
         entry["widget"].setParent(None)
@@ -773,6 +789,16 @@ class DataView(QWidget):
                 combo.setCurrentIndex(index)
         combo.blockSignals(False)
 
+    def _mark_routing_dirty(self) -> None:
+        """Запомнить: в строках правил есть несохранённые правки."""
+
+        self._routing_dirty = True
+
+    def routing_rows_dirty(self) -> bool:
+        """Есть ли несохранённые правки в строках правил."""
+
+        return getattr(self, "_routing_dirty", False)
+
     def _load_routing_rules(self) -> None:
         """Показать сохранённые правила (v0.69.0)."""
 
@@ -781,6 +807,7 @@ class DataView(QWidget):
         for rule in getattr(self.store.data, "routing_rules", []):
             self._add_rule_row(rule)
         self.routing_status_label.setText("")
+        self._routing_dirty = False
 
     def save_routing_rules(self) -> bool:
         """Сохранить правила разноса (v0.69.0)."""

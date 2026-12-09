@@ -759,13 +759,175 @@ def test_sync_waits_for_configuration_draft(qt_app, store, monkeypatch):
     writer.save()
     assert window.pull_external_changes() is False
     assert window.data_view._pending_overrides["2026-10-26"] == "off"
+    # Уход из «Конфигурации» с черновиком спрашивает: молча уйти нельзя —
+    # невидимый черновик блокировал бы синхронизацию до перезапуска.
+    from PySide6.QtWidgets import QMessageBox
+
+    questions = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: (
+            questions.append(args) or QMessageBox.StandardButton.Cancel
+        ),
+    )
     window.show_page(IDX_RECEIPTS)
-    # Уход со вкладки не должен молча стереть черновик синхронизацией.
-    assert window.pull_external_changes() is False
+    assert questions
+    assert window.stack.currentIndex() == IDX_DATA
     assert window.data_view._pending_overrides["2026-10-26"] == "off"
-    window.data_view.discard_changes()
+    assert window.pull_external_changes() is False
+    # «Не сохранять» — уход разрешён, черновик отброшен, синхронизация идёт.
+    monkeypatch.setattr(
+        QMessageBox, "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Discard,
+    )
+    window.show_page(IDX_RECEIPTS)
+    assert window.stack.currentIndex() == IDX_RECEIPTS
+    assert not window.data_view.has_unsaved_changes
     assert window.pull_external_changes() is True
     assert store.data.suppliers[0].name == "Изменение извне"
+    window.close()
+
+
+def test_leaving_configuration_asks_about_calendar_draft(qt_app, store, monkeypatch):
+    """Выход из «Конфигурации» с черновиком календаря: сохранить/отменить/уйти."""
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from oplata.app import IDX_DATA, IDX_RECEIPTS, MainWindow
+
+    window = MainWindow(store)
+    window.autosave_on_exit = False
+    window.show()
+
+    def unlock():
+        window._config_unlocked = True
+        return True
+
+    monkeypatch.setattr(window, "_ask_config_password", unlock)
+    window.show_page(IDX_DATA)
+
+    # Без черновика уход — без вопросов.
+    questions = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: (
+            questions.append(args) or QMessageBox.StandardButton.Cancel
+        ),
+    )
+    window.show_page(IDX_RECEIPTS)
+    assert not questions
+    assert window.stack.currentIndex() == IDX_RECEIPTS
+
+    # Черновик есть: «Отмена» — остаёмся в конфигурации, всё цело.
+    window.show_page(IDX_DATA)
+    window.data_view._pending_overrides["2026-10-26"] = "off"
+    window.show_page(IDX_RECEIPTS)
+    assert questions
+    assert window.stack.currentIndex() == IDX_DATA
+    assert window._config_unlocked
+    assert window.data_view.has_unsaved_changes
+
+    # «Не сохранять» — ушли, черновик отброшен.
+    monkeypatch.setattr(
+        QMessageBox, "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Discard,
+    )
+    window.show_page(IDX_RECEIPTS)
+    assert window.stack.currentIndex() == IDX_RECEIPTS
+    assert not window.data_view.has_unsaved_changes
+
+    # «Сохранить» — ушли, отметки попали в файл данных.
+    window.show_page(IDX_DATA)
+    window.data_view._pending_overrides["2026-10-27"] = "work"
+    monkeypatch.setattr(
+        QMessageBox, "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Save,
+    )
+    window.show_page(IDX_RECEIPTS)
+    assert window.stack.currentIndex() == IDX_RECEIPTS
+    assert store.data.day_overrides.get("2026-10-27") == "work"
+    assert not window.data_view.has_unsaved_changes
+    window.close()
+
+
+def test_configuration_entry_refreshes_rule_lists(qt_app, store, monkeypatch):
+    """Вход в «Конфигурацию» перечитывает правила со свежими списками «Куда».
+
+    Список карточек в строке правила собирается один раз: карточка,
+    добавленная после построения строки, не появлялась в «Куда» до
+    перезапуска программы (замечание администратора).
+    """
+
+    from oplata.app import IDX_DATA, IDX_RECEIPTS, MainWindow
+    from oplata.models import RoutingRule
+    from oplata.statement_match import TARGET_SUPPLIERS
+
+    window = MainWindow(store)
+    window.autosave_on_exit = False
+    window.show()
+
+    def unlock():
+        window._config_unlocked = True
+        return True
+
+    monkeypatch.setattr(window, "_ask_config_password", unlock)
+    window.show_page(IDX_DATA)
+
+    # Правило есть, карточки ещё нет: строка показывает «не найдена».
+    store.data.routing_rules.append(
+        RoutingRule(
+            unp="123456789",
+            name="ГУ МФ",
+            words=["налог"],
+            target=TARGET_SUPPLIERS,
+            counterparty_id="p1",
+        )
+    )
+    window.data_view._load_routing_rules()
+    rows = window.data_view._rule_rows
+    assert len(rows) == 1
+    assert rows[0]["target"].currentData() == ""
+
+    # Карточка появилась на другой вкладке — вход в конфигурацию
+    # должен обновить строку: и список, и автоподстановку.
+    store.data.suppliers.append(
+        Counterparty(name="ГУ МФ", unp="123456789", id="p1")
+    )
+    window.show_page(IDX_RECEIPTS)
+    window.show_page(IDX_DATA)
+    rows = window.data_view._rule_rows
+    assert len(rows) == 1
+    assert rows[0]["target"].findData("suppliers|p1") >= 0
+    assert rows[0]["target"].currentData() == "suppliers|p1"
+    window.close()
+
+
+def test_configuration_entry_keeps_unsaved_rule_edits(qt_app, store, monkeypatch):
+    """Несохранённые строки правил переживают уход и возврат в конфигурацию."""
+
+    from oplata.app import IDX_DATA, IDX_RECEIPTS, MainWindow
+
+    window = MainWindow(store)
+    window.autosave_on_exit = False
+    window.show()
+
+    def unlock():
+        window._config_unlocked = True
+        return True
+
+    monkeypatch.setattr(window, "_ask_config_password", unlock)
+    window.show_page(IDX_DATA)
+    window.data_view._add_rule_row()
+    window.data_view._rule_rows[0]["name"].setText("Организация Х")
+    assert window.data_view.routing_rows_dirty()
+
+    window.show_page(IDX_RECEIPTS)
+    window.show_page(IDX_DATA)
+    rows = window.data_view._rule_rows
+    assert len(rows) == 1
+    assert rows[0]["name"].text() == "Организация Х"
     window.close()
 
 

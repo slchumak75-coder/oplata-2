@@ -1672,6 +1672,35 @@ class MainWindow(QMainWindow):
         if index == IDX_DATA and not self._config_unlocked:
             if not self._ask_config_password():
                 return  # пароль не принят — остаёмся на прежней вкладке
+        entering_config = (
+            index == IDX_DATA and self.stack.currentIndex() != IDX_DATA
+        )
+        if (
+            index != IDX_DATA
+            and self.stack.currentIndex() == IDX_DATA
+            and self.data_view.has_unsaved_changes
+        ):
+            # Незаконченное сохранение календаря не должно «висеть»
+            # после выхода: черновик блокирует синхронизацию, а покажут
+            # его, только вернувшись в «Конфигурацию». Спрашиваем при
+            # выходе. «Редактировать поля» этим не считается: правка
+            # ширины колонок по замыслу переживает уход со вкладки.
+            answer = QMessageBox.question(
+                self,
+                "Несохранённый календарь",
+                "В «Конфигурации» есть несохранённые отметки календаря.\n\n"
+                "Сохранить их перед выходом?",
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Discard
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save,
+            )
+            if answer == QMessageBox.StandardButton.Cancel:
+                return
+            if answer == QMessageBox.StandardButton.Save:
+                self.data_view.save_calendar()
+            else:
+                self.data_view.discard_changes()
         if index != IDX_DATA:
             self._config_unlocked = False  # выход из «Конфигурации» = снова по паролю
         # v0.50.0: «Конфигурация» открывается по паролю любому
@@ -1689,6 +1718,12 @@ class MainWindow(QMainWindow):
         # v0.87.0: «Конфигурация» сама закроется после 5 минут
         # бездействия — пароль не останется висеть открытым.
         if index == IDX_DATA and self._config_unlocked:
+            # Списки «Куда» в строках правил собираются один раз и не
+            # видят карточки/виды оплаты, добавленные на других вкладках,
+            # — пока программу не перезапустят (замечание администратора).
+            # На входе перечитываем правила, если строки чистые.
+            if entering_config and not self.data_view.routing_rows_dirty():
+                self.data_view._load_routing_rules()
             self._start_config_timer()
         elif getattr(self, "_config_timer", None) is not None:
             self._config_timer.stop()
