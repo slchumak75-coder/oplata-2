@@ -35,7 +35,6 @@ from .models import (
     CARD_SOURCE,
     CASH_SOURCE,
     INCOMING,
-    KIND_INCOME,
     KIND_PAYMENT,
     KIND_SALE,
     OUTGOING,
@@ -762,15 +761,7 @@ def base_amount(data: AppData, match: Match, date_iso: str) -> Decimal:
             data.operations, match.counterparty_id, date_iso, KIND_PAYMENT
         )
     if match.target == TARGET_SUPPLIERS:
-        # ADR-133: разнос поставщиков пишет «Приход» — сумма из выписки
-        # должна попадать в столбец «Приход» таблицы «Поставщики»
-        # (просьба пользователя 2026-12-08), а не в «Оплата». Считаем
-        # оба столбца: снятие должно видеть и «Оплату» прежних версий
-        # (до ADR-133 разнос писал её), и «Приход» нынешних — иначе
-        # переразнос ложно решил бы, что день правили вручную.
         return daily_operation_total(
-            data.operations, match.counterparty_id, date_iso, KIND_INCOME
-        ) + daily_operation_total(
             data.operations, match.counterparty_id, date_iso, KIND_PAYMENT
         )
     if match.target == TARGET_OTHER_INCOME:
@@ -836,21 +827,9 @@ def write_target(
             data, counterparty_id, date_iso, KIND_PAYMENT, amount
         )
     elif target == TARGET_SUPPLIERS:
-        # ADR-133: из выписки поставщику пишем «Приход» — так просил
-        # пользователь (2026-12-08): сумма должна попадать в столбец
-        # «Приход» таблицы «Поставщики», а не в «Оплата». Срок у нового
-        # «Прихода» считается при показе (calc.operation_due_date), как
-        # у операций без сохранённого срока — в записи не нужен.
-        # При снятии (переразнос) убираем и «Оплату» прежних версий:
-        # до ADR-133 разнос писал именно её, и иначе одна сумма
-        # осталась бы в столбце «Оплата» после переезда в «Приход».
         set_daily_operation(
-            data, counterparty_id, date_iso, KIND_INCOME, amount
+            data, counterparty_id, date_iso, KIND_PAYMENT, amount
         )
-        if amount is None:
-            set_daily_operation(
-                data, counterparty_id, date_iso, KIND_PAYMENT, amount
-            )
     elif target == TARGET_OTHER_INCOME:
         set_daily_other_payment(
             data, OTHER_INCOME_ROW_TITLE, date_iso, amount, INCOMING

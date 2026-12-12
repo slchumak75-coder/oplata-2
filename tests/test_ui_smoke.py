@@ -7835,7 +7835,6 @@ def test_distribution_writes_rows_on_operation_date(qt_app, store):
     from oplata.models import (
         CARD_SOURCE,
         CASH_SOURCE,
-        KIND_INCOME,
         KIND_PAYMENT,
         Counterparty,
         OtherPayment,
@@ -7889,17 +7888,15 @@ def test_distribution_writes_rows_on_operation_date(qt_app, store):
         for receipt in store.data.cash_receipts
     ] == [(CARD_SOURCE, "2026-11-05", "100.00"),
           (CASH_SOURCE, "2026-11-06", "200.00")]
-    # Деньги покупателя — операция «Оплата» его дня (v0.58.0:
-    # поступление от покупателя — его оплата); сумма поставщику с
-    # ADR-133 пишется «Приходом» — в столбец «Приход» таблицы
-    # «Поставщики».
+    # Деньги покупателя и оплата поставщику — операции «Оплата»
+    # своих дней (v0.58.0: поступление от покупателя — его оплата).
     assert [
         (operation.counterparty_id, operation.kind, operation.date,
          str(operation.amount))
         for operation in store.data.operations
     ] == [
         (customer.id, KIND_PAYMENT, "2026-11-07", "300.00"),
-        (supplier.id, KIND_INCOME, "2026-11-08", "400.00"),
+        (supplier.id, KIND_PAYMENT, "2026-11-08", "400.00"),
     ]
     assert [
         (payment.name, payment.date, str(payment.amount))
@@ -8030,7 +8027,7 @@ def test_distribution_writes_over_amounts_erased_by_hand(qt_app, store):
 
     from decimal import Decimal
 
-    from oplata.models import CARD_SOURCE, Counterparty, KIND_INCOME
+    from oplata.models import CARD_SOURCE, Counterparty, KIND_PAYMENT
     from oplata.statement import Statement, StatementRow
     from oplata.statement_match import distribute
 
@@ -8062,12 +8059,10 @@ def test_distribution_writes_over_amounts_erased_by_hand(qt_app, store):
     again = distribute(statement, store.data, redo=True)
     assert again.applied_count == 2
     assert any("правили вручную" in line for line in again.overwritten)
-    # ADR-133: поставщику разнос пишет «Приход» (столбец «Приход»
-    # таблицы «Поставщики»), а не «Оплату».
     assert [
         (operation.kind, str(operation.amount))
         for operation in store.data.operations
-    ] == [(KIND_INCOME, "300.00")]
+    ] == [(KIND_PAYMENT, "300.00")]
     assert [
         str(receipt.amount)
         for receipt in store.data.cash_receipts
