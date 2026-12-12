@@ -64,6 +64,40 @@ def test_rule_survives_card_rename_via_id(tmp_path):
     assert match.counterparty_id == "mir-id"
 
 
+def test_other_payment_rule_survives_rows_without_unp():
+    """Правило по виду оплаты работает, если у строк вида не задан УНП.
+
+    В v0.89.14 правило требовало, чтобы УНП у ВСЕХ строк вида совпадал
+    с УНП правила, — одна старая строка без УНП («пустая строка = не
+    задан», v0.55) убивала разнос комиссии банка. В v0.89.9 проверки
+    не было: вид оплаты узнаётся по названию.
+    """
+
+    from oplata.models import OUTGOING, add_other_payment
+    from oplata.statement_match import match_by_rule
+
+    data = AppData()
+    # Старая строка без УНП и строка с УНП правила — как в реальной базе.
+    add_other_payment(data, "Услуги банка", "2026-11-06", OUTGOING)
+    add_other_payment(data, "Услуги банка", "2026-12-01", OUTGOING,
+                      unp="100325912")
+    rule = RoutingRule(
+        unp="100325912",
+        words=["перечисление денежных средств"],
+        target="other_payment",
+        payment_name="Услуги банка",
+        card_unp="100325912",
+    )
+    match = match_by_rule(rule, data)
+    assert match is not None
+    assert match.payment_name == "Услуги банка"
+
+    # И вид, у которого УНП не задан вовсе, — тоже подходит.
+    only_empty = AppData()
+    add_other_payment(only_empty, "Услуги банка", "2026-11-06", OUTGOING)
+    assert match_by_rule(rule, only_empty) is not None
+
+
 def test_ambiguous_and_absent_cards_never_distribute(tmp_path):
     setup_bases(tmp_path)
     store = DataStore(base_key=BASE_MIR)

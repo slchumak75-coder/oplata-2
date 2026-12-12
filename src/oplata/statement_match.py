@@ -449,10 +449,13 @@ def match_by_rule(rule, data: AppData) -> Match | None:
             return None
         payments = [item for item in data.other_payments
                     if item.name == name and item.direction == OUTGOING]
-        if rule.card_unp and any(item.unp.strip() != rule.card_unp.strip() for item in payments):
-            return None
         if not payments:
             return None
+        # Идентичность вида оплаты — название (уникально при создании,
+        # см. free_payment_name); УНП у строк необязателен (v0.55) и у
+        # видов повторяется. Сверка всех строк по УНП правила (v0.89.14)
+        # убивала правило, если у старых строк УНП не задан, — в
+        # v0.89.9 такой проверки не было.
         return Match(
             TARGET_OTHER_PAYMENT,
             f"Правило «{rule.label()}»: вид оплаты {name}",
