@@ -477,8 +477,15 @@ def match_by_rule(rule, data: AppData) -> Match | None:
                           and not item.archived]
             person = candidates[0] if len(candidates) == 1 else None
         else:
-            person = next((item for item in items if rule.counterparty_id
-                           and item.id == rule.counterparty_id), None)
+            person = None
+        if person is None and rule.counterparty_id:
+            # Запасной путь v0.89.9: снимок устарел (карточку
+            # переименовали или изменили примечание) — ищем по ID
+            # «своей» базы. В чужой базе чужой ID не найдётся,
+            # поэтому строгость между базами не ослабевает.
+            person = next((item for item in items
+                           if item.id == rule.counterparty_id
+                           and not item.archived), None)
         if person is None:
             return None
         who = (

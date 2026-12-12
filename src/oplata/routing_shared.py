@@ -21,7 +21,14 @@ class RoutingUnavailableError(Exception):
 
 
 def portable(rule: RoutingRule, data: AppData) -> RoutingRule:
-    """Запомнить идентичность карточки, а не переносить чужой ID."""
+    """Запомнить идентичность карточки; ID остаётся запасным путём.
+
+    Основной путь — снимок (имя, УНП, примечание): он переносится между
+    базами, где чужой ID не существует. Сам ID не стираем: в «своей»
+    базе он переживает переименование карточки — как до общих правил,
+    в v0.89.9. В чужой базе ID просто не найдётся, строгость
+    сопоставления от этого не ослабевает.
+    """
     result = replace(rule, words=list(rule.words))
     if rule.target in ("suppliers", "customers"):
         items = data.suppliers if rule.target == "suppliers" else data.customers
@@ -30,7 +37,6 @@ def portable(rule: RoutingRule, data: AppData) -> RoutingRule:
             result.card_name = person.name
             result.card_unp = person.unp
             result.card_note = person.note
-        result.counterparty_id = ""
     if rule.target == "other_payment":
         result.card_unp = rule.unp
     return result

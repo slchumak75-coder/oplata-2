@@ -31,7 +31,8 @@ def test_migration_priority_cross_base_and_shared_edits(tmp_path):
     assert (tmp_path / "data.json").read_bytes() == before
     assert len(store.data.routing_rules) == 1
     rule = store.data.routing_rules[0]
-    assert rule.card_name == "Тест" and rule.counterparty_id == ""
+    # Снимок записан; ID остаётся запасным путём (см. ADR-132).
+    assert rule.card_name == "Тест" and rule.counterparty_id == "mir-id"
     row = StatementRow(date="01.01.2026", unp="123456789", name="Тест", purpose="договор", outgoing=Decimal("12"))
     assert classify(row, store.data).counterparty_id == "mir-id"
     assert store.switch_base(BASE_KORELICHI)
@@ -42,6 +43,25 @@ def test_migration_priority_cross_base_and_shared_edits(tmp_path):
     assert store.data.routing_rules[0].words == ["другой"]
     assert classify(row, store.data).target == TARGET_SUPPLIERS  # обычное сопоставление
     assert (tmp_path / FILE_NAME).exists()
+
+
+def test_rule_survives_card_rename_via_id(tmp_path):
+    """Снимок устарел (карточку переименовали) — правило работает по ID.
+
+    В v0.89.9 правила сопоставлялись по ID и переживали переименование
+    карточки. Общие правила (v0.89.14) стирали ID при сохранении —
+    после переименования правило умирало и в выписке, и в «Куда».
+    """
+
+    setup_bases(tmp_path)
+    store = DataStore(base_key=BASE_MIR)
+    # Карточку переименовали ПОСЛЕ сохранения правила.
+    store.data.suppliers[0].name = "ГУ МФ (обновлено)"
+    row = StatementRow(date="01.01.2026", unp="123456789", name="Тест",
+                       purpose="договор", outgoing=Decimal("12"))
+    match = classify(row, store.data)
+    assert match.target == TARGET_SUPPLIERS
+    assert match.counterparty_id == "mir-id"
 
 
 def test_ambiguous_and_absent_cards_never_distribute(tmp_path):
