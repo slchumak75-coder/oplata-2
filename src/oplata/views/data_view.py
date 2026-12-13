@@ -598,12 +598,9 @@ class DataView(QWidget):
     def _reload_file(self) -> None:
         """Перечитать файл данных (для ручной правки/восстановления копии)."""
 
-        if self.store._shared_routing:
-            if not self.store.reload():
-                QMessageBox.warning(self, "База недоступна", "Не удалось перечитать базу или общие правила.")
-                return
-        else:
-            self.store.data = self.store._load()  # noqa: SLF001
+        if not self.store.reload():
+            QMessageBox.warning(self, "База недоступна", "Не удалось перечитать базу.")
+            return
         self._load_routing_rules()
         self._pending_overrides = dict(self.store.data.day_overrides)
         self.refresh()

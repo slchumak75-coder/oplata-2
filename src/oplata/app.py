@@ -607,12 +607,9 @@ class MainWindow(QMainWindow):
     def _reload_current_base(self) -> None:
         """Перечитать файл активной базы и перерисовать экраны (v0.79.0)."""
 
-        if self.store._shared_routing:
-            if not self.store.reload():
-                QMessageBox.warning(self, "База недоступна", "Не удалось перечитать базу или общие правила.")
-                return
-        else:
-            self.store.data = self.store._load()  # noqa: SLF001
+        if not self.store.reload():
+            QMessageBox.warning(self, "База недоступна", "Не удалось перечитать базу.")
+            return
         self.data_view._load_routing_rules()
         self.refresh_all_views()
 
@@ -639,8 +636,6 @@ class MainWindow(QMainWindow):
             "imported_registry_rows",
             "routing_rules",
         ):
-            if name == "routing_rules" and self.store._shared_routing:
-                continue  # восстановление базы не заменяет общий файл правил
             setattr(current, name, getattr(loaded, name))
 
     def _registry_access_problem(self, pages: set[int]) -> str | None:
