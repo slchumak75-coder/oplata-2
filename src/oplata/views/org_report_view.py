@@ -139,9 +139,8 @@ class OrganizationReportDialog(QDialog):
         self.delete_expense_button = QPushButton("Удалить затраты")
         self.delete_expense_button.clicked.connect(self._delete_expense)
         self.delete_expense_button.setEnabled(not read_only)
-        self.restore_expense_button = QPushButton("Восстановить затраты")
-        self.restore_expense_button.clicked.connect(self._restore_expense)
-        self.restore_expense_button.setEnabled(not read_only)
+        # v0.89.18: кнопка «Восстановить затраты» убрана по скрину
+        # пользователя («скрин 2 удалить»).
         self.unlock_button = QPushButton("Внести изменения")
         self.unlock_button.clicked.connect(self._unlock_report)
         self.unlock_button.setEnabled(not read_only)
@@ -186,7 +185,6 @@ class OrganizationReportDialog(QDialog):
         buttons.addStretch(1)
         buttons.addWidget(self.add_expense_button)
         buttons.addWidget(self.delete_expense_button)
-        buttons.addWidget(self.restore_expense_button)
         buttons.addWidget(self.unlock_button)
         buttons.addWidget(self.save_changes_button)
         close_button = QPushButton("Закрыть")
@@ -280,24 +278,6 @@ class OrganizationReportDialog(QDialog):
             rows.pop(line.key, None)
         else:
             rows["report_hidden:" + name] = ["1", "", "", ""]
-        self.store.save()
-        self.refresh()
-
-    def _restore_expense(self) -> None:
-        if self.read_only:
-            return
-        rows = self.store.data.org_report.years.get(str(self.current_year()), {})
-        names = sorted(key.removeprefix("report_hidden:") for key in rows if key.startswith("report_hidden:"))
-        if not names:
-            QMessageBox.information(self, "Восстановить затраты", "Скрытых строк затрат за этот год нет.")
-            return
-        name, ok = QInputDialog.getItem(self, "Восстановить затраты", "Строка затрат:", names, 0, False)
-        if not ok:
-            return
-        if any(self._locked(i) for i in range(4)):
-            QMessageBox.information(self, "Закрытый квартал", "Для восстановления нажмите «Внести изменения».")
-            return
-        rows.pop("report_hidden:" + name, None)
         self.store.save()
         self.refresh()
 
@@ -477,7 +457,6 @@ class OrganizationReportDialog(QDialog):
                 self._unlock_changes = False
             self.add_expense_button.setEnabled(not read_only)
             self.delete_expense_button.setEnabled(not read_only)
-            self.restore_expense_button.setEnabled(not read_only)
             self.unlock_button.setEnabled(not read_only)
             self.save_changes_button.setEnabled(not read_only and self._unlock_changes)
             self.hint_label.setText(self._access_hint())
@@ -605,28 +584,28 @@ class OrganizationReportDialog(QDialog):
         index: int,
         entered: str,
     ) -> None:
-        """Подсказка к клетке затрат: откуда сумма (v0.86.0).
+        """Подсказка к клетке затрат (v0.89.18).
 
-        Если квартал введён руками — говорим, сколько было в «Оплате»:
-        правка живёт только в «Отчете», и разницу надо видеть.
+        Суммы из «Оплаты» в «Отчет» больше не переносятся (просьба
+        пользователя: «в отчет суммы из оплат не переносить, только
+        наименование и примечание») — говорим, что клетка пустая и
+        вводится вручную.
         """
 
-        original = (
-            line.from_payments[index] if len(line.from_payments) > index
-            else line.quarters[index]
-        )
-        from_payments = fmt_money_plain(original)
         if str(entered or "").strip():
             item.setToolTip(
-                "Введено вручную в «Отчете».\n"
-                f"В «Оплате» за этот квартал: {from_payments or '0,00'} руб."
+                "Введено вручную в «Отчете». Правка меняет только "
+                "«Отчет», «Оплата» не изменится."
             )
         elif self.read_only:
-            item.setToolTip("Сумма из блока «Оплата». Доступен только просмотр.")
+            item.setToolTip(
+                "Пусто: суммы из «Оплаты» не переносятся. "
+                "Доступен только просмотр."
+            )
         else:
             item.setToolTip(
-                "Сумма из блока «Оплата». Можно ввести своё значение — "
-                "оно изменит только «Отчет»."
+                "Суммы из «Оплаты» сюда не переносятся — вводите "
+                "своё значение; оно изменит только «Отчет»."
             )
 
     # ------------------------------------------------------------------ ввод

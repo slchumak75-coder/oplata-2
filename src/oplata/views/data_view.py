@@ -38,7 +38,7 @@ from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 
-from PySide6.QtCore import QRegularExpression, QUrl, Qt
+from PySide6.QtCore import QRegularExpression, QTime, QUrl, Qt
 from PySide6.QtGui import QFontMetrics, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDateEdit,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -59,6 +60,7 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
+    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -327,9 +329,8 @@ class DataView(QWidget):
         self.open_folder_button = QPushButton("Открыть папку данных")
         self.open_folder_button.clicked.connect(self._open_data_folder)
         admin_buttons.addWidget(self.open_folder_button)
-        self.backup_button = QPushButton("Создать резервную копию")
-        self.backup_button.clicked.connect(self._make_backup)
-        admin_buttons.addWidget(self.backup_button)
+        # «Создать резервную копию» переехала в блок «Резервные копии»
+        # (v0.89.18): копия теперь полная, с настройкой пути.
         self.reload_button = QPushButton("Перечитать файл")
         self.reload_button.setToolTip(
             "Заново прочитать data.json; несохранённые правки пропадут."
@@ -358,6 +359,114 @@ class DataView(QWidget):
         self.admin_status_label.setWordWrap(True)
         admin_layout.addWidget(self.admin_status_label)
 
+        # --- v0.89.18: «Пароль и почта» — переехали из «Пользователей»
+        # (скрин 1: «перенести во вкладку этот компьютер») ---
+        self._section_line(admin_layout)
+        admin_layout.addWidget(self._section_title("Пароль и почта"))
+        auth_buttons = QHBoxLayout()
+        auth_buttons.setSpacing(8)
+        self.users_password_btn = QPushButton("Сменить пароль")
+        self.users_password_btn.setToolTip("Пароль на раздел «Конфигурация»")
+        self.users_password_btn.clicked.connect(self._change_password)
+        auth_buttons.addWidget(self.users_password_btn)
+        self.users_mail_btn = QPushButton("Почта для восстановления")
+        self.users_mail_btn.setToolTip(
+            "Куда присылать код, если пароль на «Конфигурацию» забудут"
+        )
+        self.users_mail_btn.clicked.connect(self._open_mail_settings)
+        auth_buttons.addWidget(self.users_mail_btn)
+        auth_buttons.addStretch(1)
+        admin_layout.addLayout(auth_buttons)
+        from .. import mailer as mailer_module
+
+        self.users_mail_label = QLabel(
+            mailer_module.describe_settings(mailer_module.load_mail_settings())
+        )
+        self.users_mail_label.setObjectName("Muted")
+        self.users_mail_label.setWordWrap(True)
+        admin_layout.addWidget(self.users_mail_label)
+        self.auth_status_label = QLabel("")
+        self.auth_status_label.setObjectName("Muted")
+        self.auth_status_label.setWordWrap(True)
+        admin_layout.addWidget(self.auth_status_label)
+
+        # --- v0.89.18: «Резервные копии» — путь, почта, автосохранение
+        # (просьба пользователя: «сохранение под правами администратора,
+        # путь сохранения и загрузки, почта для выгрузки, автосохранение
+        # раз в сутки с указанием времени») ---
+        self._section_line(admin_layout)
+        admin_layout.addWidget(self._section_title("Резервные копии"))
+        backup_hint = QLabel(
+            "Вся программа одним файлом: обе базы, разнос, контрагенты, "
+            "отчёты, настройки и пользователи. Автосохранение — раз в "
+            "сутки, во время, указанное ниже; если почта заполнена, "
+            "копия уходит и письмом."
+        )
+        backup_hint.setObjectName("Muted")
+        backup_hint.setWordWrap(True)
+        admin_layout.addWidget(backup_hint)
+        backup_settings = local_settings.backup_settings()
+        path_row = QHBoxLayout()
+        path_row.setSpacing(8)
+        path_row.addWidget(QLabel("Путь сохранения и загрузки:"))
+        self.backup_path_edit = QLineEdit(backup_settings["dir"])
+        self.backup_path_edit.setPlaceholderText(
+            "Папка для копий; пусто — рядом с файлом базы"
+        )
+        self.backup_path_edit.editingFinished.connect(self._persist_backup_settings)
+        path_row.addWidget(self.backup_path_edit, stretch=1)
+        self.backup_browse_btn = QPushButton("Обзор…")
+        self.backup_browse_btn.clicked.connect(self._browse_backup_dir)
+        path_row.addWidget(self.backup_browse_btn)
+        admin_layout.addLayout(path_row)
+        mail_row = QHBoxLayout()
+        mail_row.setSpacing(8)
+        mail_row.addWidget(QLabel("Почта для выгрузки:"))
+        self.backup_mail_edit = QLineEdit(backup_settings["mail"])
+        self.backup_mail_edit.setPlaceholderText("Кому отправлять копию (адрес)")
+        self.backup_mail_edit.editingFinished.connect(self._persist_backup_settings)
+        mail_row.addWidget(self.backup_mail_edit, stretch=1)
+        admin_layout.addLayout(mail_row)
+        auto_row = QHBoxLayout()
+        auto_row.setSpacing(8)
+        self.backup_auto_check = QCheckBox("Автосохранение раз в сутки")
+        self.backup_auto_check.setChecked(backup_settings["auto"])
+        self.backup_auto_check.toggled.connect(self._persist_backup_settings)
+        auto_row.addWidget(self.backup_auto_check)
+        auto_row.addWidget(QLabel("Время:"))
+        self.backup_time_edit = QTimeEdit()
+        self.backup_time_edit.setDisplayFormat("HH:mm")
+        try:
+            parsed = QTime.fromString(backup_settings["time"], "HH:mm")
+            self.backup_time_edit.setTime(
+                parsed if parsed.isValid() else QTime(3, 0)
+            )
+        except Exception:
+            self.backup_time_edit.setTime(QTime(3, 0))
+        self.backup_time_edit.timeChanged.connect(
+            lambda *_: self._persist_backup_settings()
+        )
+        auto_row.addWidget(self.backup_time_edit)
+        auto_row.addStretch(1)
+        admin_layout.addLayout(auto_row)
+        backup_buttons = QHBoxLayout()
+        backup_buttons.setSpacing(8)
+        self.backup_button = QPushButton("Создать резервную копию")
+        self.backup_button.clicked.connect(self._save_full_backup)
+        backup_buttons.addWidget(self.backup_button)
+        self.backup_load_btn = QPushButton("Загрузить резервную копию")
+        self.backup_load_btn.setToolTip(
+            "Выбрать zip-копию и вернуть её данные в программу"
+        )
+        self.backup_load_btn.clicked.connect(self._load_full_backup)
+        backup_buttons.addWidget(self.backup_load_btn)
+        backup_buttons.addStretch(1)
+        admin_layout.addLayout(backup_buttons)
+        self.backup_status_label = QLabel("")
+        self.backup_status_label.setObjectName("Muted")
+        self.backup_status_label.setWordWrap(True)
+        admin_layout.addWidget(self.backup_status_label)
+
         admin_hint = QLabel(
             "Импорт / экспорт и права пользователей — позже (см. docs/ROADMAP.md)."
         )
@@ -384,27 +493,107 @@ class DataView(QWidget):
 
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.store.path.parent)))
 
-    def _make_backup(self, target_dir: Path | None = None) -> Path | None:
-        """Скопировать data.json с датой и временем в имени.
+    # ------------------------------------- резервные копии (v0.89.18)
+    @staticmethod
+    def _section_line(layout) -> None:
+        """Разделитель перед новым блоком настроек."""
 
-        ``target_dir`` — куда положить копию (v0.23.1: при очистке базы
-        копия идёт в «Загрузки\База поставщики оплата»). По умолчанию —
-        рядом с самой базой, как и было.
-        """
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setObjectName("Muted")
+        line.setStyleSheet(f"color:{styles.BORDER}")
+        layout.addWidget(line)
 
-        from datetime import datetime
+    @staticmethod
+    def _section_title(text: str) -> QLabel:
+        title = QLabel(text)
+        title.setStyleSheet(f"font-weight:800;font-size:{styles.fs(14)}px")
+        return title
 
-        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        folder = target_dir if target_dir is not None else self.store.path.parent
-        target = folder / f"data-backup-{stamp}.json"
+    def _backup_target_dir(self) -> Path:
+        """Куда класть и откуда брать копии: настройка или рядом с базой."""
+
+        configured = self.backup_path_edit.text().strip()
+        return Path(configured) if configured else Path(self.store.path.parent)
+
+    def _persist_backup_settings(self, *_args) -> None:
+        """Сохранить настройки копий этого компьютера (сразу, без кнопки)."""
+
+        local_settings.save_backup_settings(
+            dir=self.backup_path_edit.text(),
+            mail=self.backup_mail_edit.text(),
+            time=self.backup_time_edit.time().toString("HH:mm"),
+            auto=self.backup_auto_check.isChecked(),
+        )
+        self.backup_status_label.setText("Настройки копий сохранены")
+
+    def _browse_backup_dir(self) -> None:
+        """Выбрать папку для копий диалогом системы."""
+
+        chosen = QFileDialog.getExistingDirectory(
+            self,
+            "Папка для резервных копий",
+            self.backup_path_edit.text() or str(self.store.path.parent),
+        )
+        if chosen:
+            self.backup_path_edit.setText(chosen)
+            self._persist_backup_settings()
+
+    def _save_full_backup(self) -> None:
+        """Собрать все файлы программы в один zip (просьба v0.89.18)."""
+
+        from .. import backup as backup_bundle
+
         try:
-            folder.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(self.store.path.read_bytes())
-        except OSError as error:
-            self.admin_status_label.setText(f"Не удалось скопировать: {error}")
-            return None
-        self.admin_status_label.setText(f"Копия создана: {target.name}")
-        return target
+            self.store.save()
+            target = backup_bundle.make_backup(self._backup_target_dir())
+        except Exception as error:  # noqa: BLE001 - показываем любую ошибку
+            self.backup_status_label.setText(f"Не удалось сохранить: {error}")
+            return
+        self.backup_status_label.setText(f"Копия сохранена: {target}")
+
+    def _load_full_backup(self) -> None:
+        """Вернуть данные из zip-копии (с подтверждением и копией «до»)."""
+
+        from .. import backup as backup_bundle
+
+        source, _filter = QFileDialog.getOpenFileName(
+            self,
+            "Загрузить резервную копию",
+            str(self._backup_target_dir()),
+            "Резервные копии (*.zip)",
+        )
+        if not source:
+            return
+        try:
+            names = backup_bundle.list_contents(Path(source))
+        except Exception as error:  # noqa: BLE001
+            QMessageBox.warning(
+                self, "Копия не читается", f"Не удалось открыть файл:\n{error}"
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Загрузить резервную копию",
+            "Заменить все данные содержимым копии?\n\n"
+            f"Файлов в копии: {len(names)}.\n"
+            "Нынешнее состояние будет заранее сохранено в «Копии».",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            restored = backup_bundle.restore_backup(Path(source))
+        except Exception as error:  # noqa: BLE001
+            QMessageBox.warning(
+                self, "Загрузка не удалась", f"Данные не заменены:\n{error}"
+            )
+            return
+        self._reload_file()
+        self.backup_status_label.setText(
+            f"Загружено файлов: {len(restored)} — данные перечитаны"
+        )
 
     def _reload_file(self) -> None:
         """Перечитать файл данных (для ручной правки/восстановления копии)."""
@@ -1073,30 +1262,12 @@ class DataView(QWidget):
         self.users_save_btn = blue_button("Сохранить пользователей")
         self.users_save_btn.clicked.connect(self._save_users)
         buttons.addWidget(self.users_save_btn)
-        self.users_password_btn = QPushButton("Сменить пароль")
-        self.users_password_btn.setToolTip("Пароль на раздел «Конфигурация»")
-        self.users_password_btn.clicked.connect(self._change_password)
-        buttons.addWidget(self.users_password_btn)
-        # v0.88.0: восстановление забытого пароля по почте (просьба
-        # пользователя: «сделать привязку к почте и получить пароль по
-        # почте»). Кнопка рядом со «Сменить пароль»: и то и другое про
-        # пароль на раздел.
-        self.users_mail_btn = QPushButton("Почта для восстановления")
-        self.users_mail_btn.setToolTip(
-            "Куда присылать код, если пароль на «Конфигурацию» забудут"
-        )
-        self.users_mail_btn.clicked.connect(self._open_mail_settings)
-        buttons.addWidget(self.users_mail_btn)
         buttons.addStretch(1)
         layout.addLayout(buttons)
 
-        # v0.88.0: видно, настроено ли восстановление, без открытия окна.
-        from .. import mailer
-
-        self.users_mail_label = QLabel(mailer.describe_settings(mailer.load_mail_settings()))
-        self.users_mail_label.setObjectName("Muted")
-        self.users_mail_label.setWordWrap(True)
-        layout.addWidget(self.users_mail_label)
+        # v0.89.18: «Сменить пароль» и «Почта для восстановления»
+        # переехали в плашку «Этот компьютер» (скрин 1 пользователя);
+        # статус этих действий — ``auth_status_label`` там же.
 
         self.users_status_label = QLabel("")
         self.users_status_label.setObjectName("Muted")
@@ -1438,7 +1609,7 @@ class DataView(QWidget):
 
         dialog = MailSettingsDialog(self)
         if dialog.exec() == dialog.DialogCode.Accepted:
-            self.users_status_label.setText("Настройки почты сохранены")
+            self.auth_status_label.setText("Настройки почты сохранены")
         self.users_mail_label.setText(
             mailer.describe_settings(mailer.load_mail_settings())
         )
@@ -1452,7 +1623,7 @@ class DataView(QWidget):
             self, "Смена пароля", "Текущий пароль:", QLineEdit.EchoMode.Password
         )
         if not ok or not check_password(old_text):
-            self.users_status_label.setText("Текущий пароль не принят")
+            self.auth_status_label.setText("Текущий пароль не принят")
             return
         new_text, ok = QInputDialog.getText(
             self, "Смена пароля", "Новый пароль:", QLineEdit.EchoMode.Password
@@ -1462,7 +1633,7 @@ class DataView(QWidget):
         set_password(new_text)
         # v0.88.0: заодно гасится выданный код восстановления — это
         # делает ``set_password``, чтобы правило не зависело от окна.
-        self.users_status_label.setText("Пароль изменён")
+        self.auth_status_label.setText("Пароль изменён")
 
     def set_read_only(self, read_only: bool, can_admin: bool = False) -> None:
         """Права пользователя: «только просмотр» или полный доступ (v0.18.0).
@@ -1484,7 +1655,9 @@ class DataView(QWidget):
         self.admin_panel.setVisible(True)
         # Пользователей правит только тот, у кого есть право ввода данных.
         # v0.88.0: «Почта для восстановления» — часть тех же настроек,
-        # значит и права те же.
+        # значит и права те же. v0.89.18: кнопки переехали в «Этот
+        # компьютер», права остались прежними; блок «Резервные копии» —
+        # тоже только под правами администратора (просьба пользователя).
         for btn in (
             self.users_add_btn,
             self.users_remove_btn,
@@ -1493,6 +1666,16 @@ class DataView(QWidget):
             self.users_mail_btn,
         ):
             btn.setVisible(not read_only)
+        for widget in (
+            self.backup_path_edit,
+            self.backup_browse_btn,
+            self.backup_mail_edit,
+            self.backup_auto_check,
+            self.backup_time_edit,
+            self.backup_button,
+            self.backup_load_btn,
+        ):
+            widget.setVisible(not read_only)
         self.users_table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
             if read_only

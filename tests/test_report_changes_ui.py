@@ -196,8 +196,9 @@ def test_click_not_hover_and_hide_restore_payment_expense(qt_app, tmp_path, monk
     assert len(store.data.other_payments) == 1
     assert dialog.report().value(report.COST_EXPENSES_ROW, 0) == 0
     assert "report_hidden:Тест затрат" in DataStore(store.path).data.org_report.years["2090"]
-    dialog._restore_expense()
-    assert dialog.report().value(report.COST_EXPENSES_ROW, 0) == Decimal("150")
+    # v0.89.18: кнопка «Восстановить затраты» убрана (скрин 2
+    # пользователя); суммы из «Оплаты» в «Отчет» не переносятся —
+    # даже если строку вернуть, её кварталы были бы пустыми.
     dialog.close()
 
 

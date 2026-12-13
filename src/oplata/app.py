@@ -1474,13 +1474,48 @@ class MainWindow(QMainWindow):
         v0.21.0: столбец «на сегодня» показывает только оплаты со сроком
         сегодня, поэтому со сменой календарной даты он должен меняться
         сам, без перезапуска программы (v0.21.0, запрос пользователя).
+        Таймер бьёт раз в минуту — та же минута следит за автосохранением
+        резервных копий (v0.89.18).
         """
 
+        self._maybe_auto_backup()
         today = date.today()
         if today == self._today:
             return
         self._today = today
         self.refresh_all_views()
+
+    def _maybe_auto_backup(self) -> None:
+        """Автосохранение резервной копии раз в сутки (v0.89.18).
+
+        Время берётся из настроек этого компьютера (плашка «Этот
+        компьютер» → «Резервные копии»). Отметка «сегодня уже было»
+        ставится до попытки: если папка недоступна или почта не ушла,
+        повторов каждую минуту не будет — следующая попытка завтра.
+        """
+
+        from datetime import datetime
+
+        from . import backup, local_settings, mailer
+
+        settings = local_settings.backup_settings()
+        if not settings["auto"] or not settings["dir"] or not settings["time"]:
+            return
+        now = datetime.now()
+        if settings["last"] == now.strftime("%Y-%m-%d"):
+            return
+        if now.strftime("%H:%M") != settings["time"]:
+            return
+        local_settings.save_backup_settings(last=now.strftime("%Y-%m-%d"))
+        try:
+            self.store.save()
+            target = backup.make_backup(Path(settings["dir"]))
+            if settings["mail"] and mailer.is_configured():
+                mailer.send_backup_file(
+                    mailer.load_mail_settings(), target, settings["mail"]
+                )
+        except Exception:  # noqa: BLE001 - сбой копии не должен ронять окно
+            return
 
     def _remember_signature(self) -> None:
         """Отметить только файл, который прочитало/сохранило хранилище.

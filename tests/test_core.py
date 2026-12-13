@@ -929,6 +929,14 @@ def _мир2() -> tuple[AppData, "OrganizationReport"]:
     for key, values in _Мир2_Ручные.items():
         for quarter, value in enumerate(values):
             report.set_quarter(2026, key, quarter, value)
+    # v0.89.18: суммы из «Оплаты» в «Отчет» не переносятся (только
+    # наименование и примечание) — для сверки с файлом «мир 2»
+    # вводим те же суммы затрат вручную, как это сделал бы бухгалтер.
+    from oplata.report import expense_key
+
+    for name, _vat_rate, amounts in _Мир2_Затраты:
+        for quarter, value in enumerate(amounts):
+            report.set_quarter(2026, expense_key(name), quarter, value)
     return data, report
 
 
@@ -1019,6 +1027,16 @@ def test_organization_report_expenses_skip_suppliers_and_keep_vat():
     expense = next(row for row in report.rows if row.title == "Аренда")
     assert expense.expense is True
     assert expense.vat_rate == "20"
+    # v0.89.18: сумма из «Оплаты» не переносится — клетка пустая,
+    # пока её не ввели вручную.
+    assert expense.quarters[0] == Decimal("0")
+    assert report.value("cost_expenses", 0) == Decimal("0")
+    # Введённая вручную сумма — в отчёте (правило v0.86.0).
+    data.org_report.set_quarter(
+        2026, report_calc.expense_key("Аренда"), 0, "1000"
+    )
+    report = report_calc.organization_report(data, 2026)
+    expense = next(row for row in report.rows if row.title == "Аренда")
     assert expense.quarters[0] == Decimal("1000")
     # «Себестоимость затрат без НДС» — сумма строк затрат: поставщик
     # (9999) в неё не попал.

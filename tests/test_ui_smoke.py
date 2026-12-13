@@ -4867,9 +4867,10 @@ def test_payments_summary_number_columns_are_wider(qt_app, store):
 
     table = dialog.table
     header = table.horizontalHeader()
-    text_columns = dialog.text_columns
-    numeric = list(range(text_columns, table.columnCount()))
-    taken = sum(table.columnWidth(column) for column in range(text_columns))
+    # v0.89.18: текстовые колонки живут в левой таблице — в основной
+    # только числа, и ширина её целиком уходит под них.
+    numeric = list(range(table.columnCount()))
+    taken = 0
     share = (table.viewport().width() - taken) // len(numeric)
     # Отсчёт идёт от ширины, которую колонка занимает сейчас: на узком
     # экране она упирается в минимум, и прирост считается от него.
@@ -4878,10 +4879,11 @@ def test_payments_summary_number_columns_are_wider(qt_app, store):
         MIN_NUMBER_COLUMN,
     )
     for column in numeric:
-        # Допуск в 1 px: ширина считается от доли, а доля — от ширины
+        # Допуск в 3 px: ширина считается от доли, а доля — от ширины
         # окна, которая в момент расчёта и в момент проверки может
-        # отличаться на пиксель (в headless-прогоне окно другое).
-        assert abs(table.columnWidth(column) - expected) <= 1
+        # отличаться (в headless-прогоне окно и полоса прокрутки
+        # приходят в разное время).
+        assert abs(table.columnWidth(column) - expected) <= 3
     # Таблица шире окна — значит, есть что прокручивать.
     assert header.length() > table.viewport().width()
     assert table.horizontalScrollBar().maximum() > 0
@@ -4894,7 +4896,7 @@ def test_payments_summary_number_columns_are_wider(qt_app, store):
     incoming.show()
     qt_app.processEvents()
     assert incoming.WIDE_NUMBER_COLUMNS is False
-    assert incoming.frozen_columns is None
+    assert incoming.frozen_table is None
     for column in range(1, incoming.table.columnCount()):
         assert (
             incoming.table.horizontalHeader().sectionResizeMode(column)
@@ -4928,10 +4930,12 @@ def test_horizontal_scrollbar_is_styled_like_the_vertical_one():
 
 
 def test_payments_summary_freezes_first_three_columns(qt_app, store):
-    """v0.77.0: «Вид оплаты», «НДС» и «Примечание» остаются на месте.
+    """v0.77.0 / v0.89.18: «Вид оплаты», «НДС» и «Примечание» на месте.
 
-    Раз таблица стала шире окна и прокручивается, без закрепления
-    строка уезжала бы без подписи: непонятно, чьи это суммы.
+    Раз таблица шире окна и прокручивается, без закрепления строка
+    уезжала бы без подписи. С v0.89.18 закрепление — не накладка
+    поверх основной таблицы (она «наезжала» и «уезжала», скрин 4
+    пользователя), а отдельная таблица слева.
     """
     from datetime import date
 
@@ -4943,36 +4947,38 @@ def test_payments_summary_freezes_first_three_columns(qt_app, store):
     qt_app.processEvents()
 
     table = dialog.table
-    frozen = dialog.frozen_columns
+    frozen = dialog.frozen_table
     assert frozen is not None, "закреплённых колонок нет"
-    assert frozen.count == 3
-    view = frozen.view
-    assert view.isVisible()
-    # Модель общая — правки основной таблицы видны сразу.
-    assert view.model() is table.model()
-    for column in range(3):
-        assert view.columnWidth(column) == table.columnWidth(column)
-    assert view.isColumnHidden(3), "остальные колонки спрятаны"
-    # Вид оплаты читается в закреплённой таблице.
-    assert view.model().index(0, 0).data() == "Поставщики"
+    assert frozen.columnCount() == 3
+    assert frozen.isVisible()
+    # Заголовки и имена видов — в левой таблице.
+    assert frozen.horizontalHeaderItem(0).text() == "Вид оплаты"
+    assert frozen.item(0, 0).text() == "Поставщики"
+    # Основная — только числа: 12 месяцев + 4 квартала + «Год».
+    assert table.columnCount() == 17
+    assert table.horizontalHeaderItem(0).text() == "янв"
 
-    # Накладка лежит на левом краю таблицы и закрывает три колонки.
-    assert view.pos().x() <= table.frameWidth()
-    # v0.86.0: у накладки своя рамка, поэтому ширину меряем по её полю:
-    # оно должно быть ровно по трём закреплённым колонкам.
-    assert view.viewport().width() == sum(
-        table.columnWidth(column) for column in range(3)
+    # У левой таблицы своей горизонтальной прокрутки нет — названия
+    # не «уезжают» ни при какой прокрутке основной.
+    assert (
+        frozen.horizontalScrollBarPolicy()
+        == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
     )
-
-    # Прокрутка уводит числовые колонки, а закреплённые — нет.
     table.horizontalScrollBar().setValue(
         table.horizontalScrollBar().maximum()
     )
     qt_app.processEvents()
-    assert table.horizontalHeader().offset() != 0, "таблица прокрутилась"
-    assert view.pos().x() <= table.frameWidth(), "накладка осталась на месте"
-    assert view.horizontalHeader().offset() == 0, "и не прокрутилась сама"
-    assert view.model().index(0, 0).data() == "Поставщики"
+    assert frozen.item(0, 0).text() == "Поставщики"
+    assert frozen.horizontalScrollBar().value() == 0
+
+    # Вертикальная прокрутка общая: пиксель в пиксель (на короткой
+    # таблице полоса может быть в нуле — тогда равны нули).
+    table.verticalScrollBar().setValue(2)
+    qt_app.processEvents()
+    assert frozen.verticalScrollBar().value() == (
+        table.verticalScrollBar().value()
+    )
+    assert frozen.item(0, 0).text() == "Поставщики"
     dialog.close()
 
 
@@ -5069,16 +5075,20 @@ def test_payments_summary_button_opens_monthly_table(qt_app, store, monkeypatch)
     assert len(opened) == 1, "кнопка не открыла окно сводки оплат"
     dialog = opened[0]
     table = dialog.table
+    frozen = dialog.frozen_table
+    assert frozen is not None
+    # v0.89.18: вид оплаты + НДС + примечание — в левой таблице,
+    # в основной — 12 месяцев + 4 квартала + итог «Год».
+    frozen_headers = [
+        frozen.horizontalHeaderItem(column).text()
+        for column in range(frozen.columnCount())
+    ]
+    assert frozen_headers == ["Вид оплаты", "НДС", "Примечание"]
     headers = [
         table.horizontalHeaderItem(column).text()
         for column in range(table.columnCount())
     ]
-    # v0.34.0: вид оплаты + НДС + 12 месяцев + 4 квартала + итог «Год».
-    # v0.76.0: после «НДС» стоит «Примечание» — всё остальное сдвинуто.
-    assert headers[0] == "Вид оплаты"
-    assert headers[1] == "НДС"
-    assert headers[2] == "Примечание"
-    assert headers[3:15] == [
+    assert headers[:12] == [
         "янв",
         "фев",
         "мар",
@@ -5092,31 +5102,34 @@ def test_payments_summary_button_opens_monthly_table(qt_app, store, monkeypatch)
         "ноя",
         "дек",
     ]
-    assert headers[15:19] == ["I кв.", "II кв.", "III кв.", "IV кв."]
-    assert headers[19] == "Год"
+    assert headers[12:16] == ["I кв.", "II кв.", "III кв.", "IV кв."]
+    assert headers[16] == "Год"
+
+    def name(row: int) -> str:
+        return frozen.item(row, 0).text()
 
     # Строки: «Поставщики», «Аренда», «Всего».
     assert table.rowCount() == 3
-    assert table.item(0, 0).text() == "Поставщики"
-    assert table.item(0, 1).text() == ""           # у поставщиков НДС нет
-    assert table.item(0, 2).text() == ""           # примечание
-    assert table.item(0, 3).text() == "1 000,00"   # январь
-    assert table.item(0, 4).text() == "500,50"     # февраль
-    assert table.item(0, 5).text() == ""           # март: пусто вместо нуля
-    assert table.item(0, 15).text() == "1 500,50"  # I квартал
-    assert table.item(0, 19).text() == "1 500,50"  # итог за год
-    assert table.item(1, 0).text() == "Аренда"
-    assert table.item(1, 3).text() == "3 000,00"
+    assert name(0) == "Поставщики"
+    assert frozen.item(0, 1).text() == ""     # у поставщиков НДС нет
+    assert frozen.item(0, 2).text() == ""     # примечание
+    assert table.item(0, 0).text() == "1 000,00"   # январь
+    assert table.item(0, 1).text() == "500,50"     # февраль
+    assert table.item(0, 2).text() == ""           # март: пусто вместо нуля
+    assert table.item(0, 12).text() == "1 500,50"  # I квартал
+    assert table.item(0, 16).text() == "1 500,50"  # итог за год
+    assert name(1) == "Аренда"
+    assert table.item(1, 0).text() == "3 000,00"
 
     # Итог — последняя строка, жирная. Оплата покупателя (700,00 в
     # феврале) в оплаты не попала: февраль — только 500,50.
     last = table.rowCount() - 1
-    assert table.item(last, 0).text() == "Всего"
-    assert table.item(last, 3).text() == "4 000,00"
-    assert table.item(last, 4).text() == "500,50"
-    assert table.item(last, 3).font().bold()
-    assert table.item(0, 3).font().bold() is False
-    assert [table.item(row, 0).text() for row in range(table.rowCount())] == [
+    assert name(last) == "Всего"
+    assert table.item(last, 0).text() == "4 000,00"
+    assert table.item(last, 1).text() == "500,50"
+    assert table.item(last, 0).font().bold()
+    assert table.item(0, 0).font().bold() is False
+    assert [name(row) for row in range(table.rowCount())] == [
         "Поставщики",
         "Аренда",
         "Всего",
@@ -5124,18 +5137,19 @@ def test_payments_summary_button_opens_monthly_table(qt_app, store, monkeypatch)
 
     # v0.32.0: окно на весь экран; колонка вида — узкая по содержимому,
     # v0.34.0: колонка «НДС» — тоже по содержимому, v0.76.0: за ней
-    # «Примечание» — тоже по содержимому.
+    # «Примечание» — тоже по содержимому (v0.89.18 — в левой таблице).
     assert dialog.windowState() & Qt.WindowState.WindowMaximized
-    header = table.horizontalHeader()
+    frozen_header = frozen.horizontalHeader()
     for column in range(3):  # вид оплаты, НДС, примечание
         assert (
-            header.sectionResizeMode(column)
+            frozen_header.sectionResizeMode(column)
             == QHeaderView.ResizeMode.ResizeToContents
         )
     # v0.77.0: числовые колонки больше не делят остаток поровну — они
     # на 30 % шире своей доли (NUMBER_WIDTH_SCALE), поэтому у них
     # фиксированная ширина, а таблица прокручивается по горизонтали.
-    for column in range(3, table.columnCount()):
+    header = table.horizontalHeader()
+    for column in range(table.columnCount()):
         assert (
             header.sectionResizeMode(column)
             == QHeaderView.ResizeMode.Interactive
@@ -5163,15 +5177,16 @@ def test_payments_summary_dialog_switches_year(qt_app, store):
     # В подписи виден год и база: таблица считается по активной базе.
     assert dialog.period_label.text().startswith("Оплаты за 2026 год")
     assert "МИР" in dialog.period_label.text()
-    # v0.34.0: вторая колонка — «НДС»; v0.76.0: третья — «Примечание»,
-    # поэтому март — пятая.
-    assert dialog.table.item(0, 5).text() == "1 200,00"  # март
+    # v0.89.18: текстовые колонки живут в левой таблице — в основной
+    # месяцы идут с нуля, март — третья колонка.
+    assert dialog.table.item(0, 2).text() == "1 200,00"  # март
 
     # В году без оплат ячейки пустые, но виды оплат остаются на месте.
     dialog.set_year(2027)
     assert dialog.period_label.text().startswith("Оплаты за 2027 год")
-    assert dialog.table.item(0, 5).text() == ""
-    assert dialog.table.item(0, 19).text() == ""
+    assert dialog.table.item(0, 2).text() == ""
+    assert dialog.table.item(0, 16).text() == ""
+    assert dialog.frozen_table.item(0, 0).text() == "Поставщики"
 
     dialog.go_this_year()
     assert dialog.current_year() == date.today().year
@@ -5454,21 +5469,27 @@ def test_payments_summary_without_vat_button(qt_app, store):
 
     dialog = PaymentsSummaryDialog(store, date(2026, 1, 1))
     table = dialog.table
-    # v0.34.0: колонка «НДС» — вторая, после «Вид оплаты».
-    # v0.76.0: за ней идёт «Примечание», поэтому месяца сдвинулись.
-    assert table.columnCount() == 20
-    assert table.horizontalHeaderItem(1).text() == "НДС"
-    assert table.horizontalHeaderItem(2).text() == "Примечание"
-    assert table.horizontalHeaderItem(3).text() == "янв"
-    assert table.horizontalHeaderItem(19).text() == "Год"
+    frozen = dialog.frozen_table
+    assert frozen is not None
+    # v0.89.18: текст (вид, НДС, примечание) — в левой таблице,
+    # в основной — только месяцы, кварталы и «Год» (17 колонок).
+    assert frozen.columnCount() == 3
+    assert frozen.horizontalHeaderItem(1).text() == "НДС"
+    assert frozen.horizontalHeaderItem(2).text() == "Примечание"
+    assert table.columnCount() == 17
+    assert table.horizontalHeaderItem(0).text() == "янв"
+    assert table.horizontalHeaderItem(16).text() == "Год"
 
     def cell(name: str, column: int) -> str:
         row = [
             index
-            for index in range(table.rowCount())
-            if table.item(index, 0).text() == name
+            for index in range(frozen.rowCount())
+            if frozen.item(index, 0).text() == name
         ][0]
-        return table.item(row, column).text()
+        # Колонки1…2 — текст (слева),3 и дальше — числа (справа).
+        if column < 3:
+            return frozen.item(row, column).text()
+        return table.item(row, column - 3).text()
 
     # Показываем с НДС: как ввели.
     assert cell("Аренда", 1) == "20 %"
@@ -11316,14 +11337,15 @@ def test_frozen_header_grid_matches_table(qt_app, store):
     view.close()
 
 
-def test_month_summary_frozen_overlay_matches_rows(qt_app, store):
-    """v0.86.0: накладка закреплённых столбцов «Сводки» — вровень с таблицей.
+def test_month_summary_frozen_table_matches_rows(qt_app, store):
+    """v0.89.18: левая таблица «Сводки» — вровень с основной, скролл общий.
 
     Замечание пользователя: «В сводке оплат что-то с графикой … левая
     часть (наименование, ндс, примечание) — как будто другая наклеенная
-    наверх таблица, в которой строки могут немного двигаться вверх-вниз».
-    Накладка была ниже таблицы (456 px против 577) и после прокрутки
-    уезжала на 227 px — теперь сверяется по пикселям.
+    наверх таблица, в которой строки могут немного двигаться вверх-вниз»
+    и «когда сдвигаем прокруткой, названия уезжают влево». Накладку
+    заменили на отдельную таблицу слева: выравнивание — по одинаковым
+    высотам строк, прокрутка — синхронная.
     """
 
     from PySide6.QtCore import QPoint
@@ -11337,15 +11359,8 @@ def test_month_summary_frozen_overlay_matches_rows(qt_app, store):
     qt_app.processEvents()
 
     table = view.table
-    frozen = view.frozen_columns.view
-    # Накладка закрывает шапку и всё поле строк — до полосы прокрутки,
-    # и её поле строк стоит там же, где у таблицы (пиксель в пиксель).
-    covered = (
-        table.frameWidth()
-        + table.horizontalHeader().height()
-        + table.viewport().height()
-    )
-    assert frozen.height() == covered, "накладка не вровень с таблицей"
+    frozen = view.frozen_table
+    assert frozen is not None
 
     def top(item_table, row):
         point = item_table.viewport().mapToGlobal(
@@ -11353,17 +11368,34 @@ def test_month_summary_frozen_overlay_matches_rows(qt_app, store):
         )
         return point.y()
 
+    assert frozen.rowCount() == table.rowCount()
     for row in range(table.rowCount()):
         assert top(frozen, row) == top(table, row), f"строка {row} съехала"
     # После прокрутки — те же строки на тех же местах.
     table.verticalScrollBar().setValue(3)
     qt_app.processEvents()
+    # Синхронизация пиксель в пиксель: у обеих одна и та же позиция
+    # (на короткой таблице полоса может быть в нуле — тогда равны нули).
+    assert frozen.verticalScrollBar().value() == (
+        table.verticalScrollBar().value()
+    )
     for row in range(table.rowCount()):
         assert top(frozen, row) == top(table, row), f"строка {row} уехала"
-    # Накладка не перехватывает мышь: кликаем по настоящей таблице.
-    assert frozen.testAttribute(
-        Qt.WidgetAttribute.WA_TransparentForMouseEvents
+    # Имена на месте и после горизонтальной прокрутки основной таблицы.
+    names = [
+        frozen.item(row, 0).text()
+        for row in range(frozen.rowCount())
+        if frozen.item(row, 0) is not None
+    ]
+    table.horizontalScrollBar().setValue(
+        table.horizontalScrollBar().maximum()
     )
+    qt_app.processEvents()
+    assert [
+        frozen.item(row, 0).text()
+        for row in range(frozen.rowCount())
+        if frozen.item(row, 0) is not None
+    ] == names, "названия уехали при прокрутке"
     view.close()
 
 
@@ -12089,17 +12121,19 @@ def test_report_expenses_come_with_vat_and_note(qt_app, store):
     # Жёлтой заливки больше нет: строка затрат — как обычная строка.
     assert table.item(rent, 0).background().color().name() != "#ffff99"
     # Второй столбец — примечание из «Оплаты» (у аренды — «офис»).
+    # v0.89.18: из «Оплаты» приходят только наименование и примечание;
+    # суммы не переносятся — кварталы пустые, пока их не введут.
     assert table.item(rent, 1).text() == "офис"
     assert table.item(rent, 2).text() == "20 %"
-    assert table.item(rent, 3).text() == "1 000,00"
+    assert table.item(rent, 3).text() == "0,00"
     phone = names.index("Телефон интернет")
     assert table.item(phone, 1).text() == ""
     assert table.item(phone, 2).text() == "25 %"
     # «Себестоимость затрат без НДС» — сумма строк затрат за квартал:
-    # 1кв — аренда (февраль), 2кв — телефон (май).
+    # оба пустые, пока суммы не введены руками.
     expenses = names.index("Себестоимость затрат без НДС")
-    assert table.item(expenses, 3).text() == "1 000,00"
-    assert table.item(expenses, 4).text() == "300,00"
+    assert table.item(expenses, 3).text() == "0,00"
+    assert table.item(expenses, 4).text() == "0,00"
     # «Поставщики» отдельной строкой в отчёт не идут.
     assert "Поставщики" not in names
     dialog.close()
@@ -12152,19 +12186,22 @@ def test_report_expense_can_be_edited_without_touching_payments(qt_app, store):
     # Сама оплата не изменилась — расхождение «Оплаты» и «Отчета»
     # задумано пользователем.
     assert store.data.other_payments[0].amount == "1000"
-    assert "1 000,00" in table.item(rent, 3).toolTip()
+    # v0.89.18: подсказка больше не называет сумму из «Оплаты» —
+    # суммы туда не переносятся.
+    assert "Введено вручную" in table.item(rent, 3).toolTip()
+    assert "1 000,00" not in table.item(rent, 3).toolTip()
 
     # Мусор не портит введённое.
     table.item(rent, 3).setText("abc")
     qt_app.processEvents()
     assert store.data.org_report.quarter(2026, "expense:Аренда", 0) == "7 500,00"
 
-    # Очистили клетку — снова сумма из «Оплаты».
+    # Очистили клетку — снова пусто (суммы из «Оплаты» не приходят).
     table.item(rent, 3).setText("")
     qt_app.processEvents()
     assert store.data.org_report.quarter(2026, "expense:Аренда", 0) == ""
-    assert table.item(rent, 3).text() == "1 000,00"
-    assert "Оплата" in table.item(rent, 3).toolTip()
+    assert table.item(rent, 3).text() == "0,00"
+    assert "Оплаты" in table.item(rent, 3).toolTip()
     # Подсветка — у строк, которые вводятся руками, а не у затрат.
     assert table.item(rent, 3).background().color().name() != MANUAL_BG.name()
     dialog.close()

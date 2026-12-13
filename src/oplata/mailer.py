@@ -316,6 +316,40 @@ def send_test_message(settings) -> None:
     _deliver(settings, message)
 
 
+def send_backup_file(settings, path, to_address: str) -> None:
+    """Выгрузить резервную копию файлом (v0.89.18).
+
+    Вложение — zip, собранный ``backup.make_backup``. Адрес получателя
+    берётся из настройки «Почта для выгрузки» (плашка «Этот
+    компьютер»), а не из настроек восстановления: ящик для кода и ящик
+    для копий могут быть разными.
+    """
+
+    from pathlib import Path
+
+    settings = normalize_mail(settings)
+    problems = describe_problems(settings)
+    if problems:
+        raise MailError(problems)
+    target = Path(path)
+    message = EmailMessage()
+    message["Subject"] = f"Оплаты — Строймаркет: резервная копия {target.name}"
+    message["From"] = settings["sender"]
+    message["To"] = to_address
+    message.set_content(
+        "Резервная копия данных программы во вложении.\n\n"
+        "Файл содержит все данные: базы, разнос, контрагентов, "
+        "отчёты и настройки.\n"
+    )
+    message.add_attachment(
+        target.read_bytes(),
+        maintype="application",
+        subtype="zip",
+        filename=target.name,
+    )
+    _deliver(settings, message)
+
+
 def send_code(settings=None) -> str:
     """Выдать код и отправить его письмом. Возвращает код (для тестов).
 

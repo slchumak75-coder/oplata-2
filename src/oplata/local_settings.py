@@ -34,6 +34,15 @@ KEY_TEST = "test_computer"      # True — с этого компьютера м
 KEY_TEST_USER = "test_user"     # id пользователя, за которым закреплена галочка
 KEY_UPDATES_DIR = "updates_dir"  # папка базы на Диске (её выбирает bat)
 
+# v0.89.18: резервные копии (просьба пользователя во вкладке
+# «Этот компьютер»): путь сохранения и загрузки, почта для выгрузки,
+# время автосохранения и отметка, что сегодня уже сохранялись.
+KEY_BACKUP_DIR = "backup_dir"      # папка для zip-копий (общая или локальная)
+KEY_BACKUP_MAIL = "backup_mail"    # кому выгружать копию по почте
+KEY_BACKUP_TIME = "backup_time"    # "HH:MM" — во сколько автосохранение
+KEY_BACKUP_AUTO = "backup_auto"    # True — автосохранение включено
+KEY_BACKUP_LAST = "backup_last"    # "YYYY-MM-DD" — последняя попытка
+
 
 def settings_path() -> Path:
     """Файл локальных настроек этого компьютера."""
@@ -122,4 +131,50 @@ def set_updates_dir(path: str | Path | None) -> None:
         payload[KEY_UPDATES_DIR] = str(path)
     else:
         payload.pop(KEY_UPDATES_DIR, None)
+    _write(payload)
+
+
+# ------------------------------------------------------- резервные копии
+def backup_settings() -> dict:
+    """Все настройки резервных копий этого компьютера (с пустыми
+    значениями по умолчанию — окно сразу рисует готовую форму)."""
+
+    raw = _read()
+    return {
+        "dir": str(raw.get(KEY_BACKUP_DIR) or ""),
+        "mail": str(raw.get(KEY_BACKUP_MAIL) or ""),
+        "time": str(raw.get(KEY_BACKUP_TIME) or ""),
+        "auto": bool(raw.get(KEY_BACKUP_AUTO)),
+        "last": str(raw.get(KEY_BACKUP_LAST) or ""),
+    }
+
+
+def save_backup_settings(
+    *,
+    dir: str | None = None,
+    mail: str | None = None,
+    time: str | None = None,
+    auto: bool | None = None,
+    last: str | None = None,
+) -> None:
+    """Сохранить переданные настройки копий (``None`` — не трогать)."""
+
+    payload = _read()
+    for key, value in (
+        (KEY_BACKUP_DIR, dir),
+        (KEY_BACKUP_MAIL, mail),
+        (KEY_BACKUP_TIME, time),
+        (KEY_BACKUP_LAST, last),
+    ):
+        if value is None:
+            continue
+        if str(value).strip():
+            payload[key] = str(value).strip()
+        else:
+            payload.pop(key, None)
+    if auto is not None:
+        if auto:
+            payload[KEY_BACKUP_AUTO] = True
+        else:
+            payload.pop(KEY_BACKUP_AUTO, None)
     _write(payload)

@@ -42,12 +42,12 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from .. import calc, styles
 from ..dates import fmt_money_plain, fmt_vat_rate
 from ..storage import BASE_TITLES, DataStore
-from ..widgets import FrozenColumns
 
 _MONEY_ALIGN = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 # Числовой колонке хватает места на «1 000 000,00».
@@ -56,7 +56,10 @@ MIN_NUMBER_COLUMN = 92
 # своей растянутой доли — в прежнюю ширину «1 000 000,00» влезал, но
 # читался впритык. Таблица становится шире окна и прокручивается по
 # горизонтали; первые колонки закреплены, поэтому вид оплаты виден
-# всегда (FrozenColumns).
+# всегда. v0.89.18: закрепление переделано («таблица наезжает одна на
+# другую», скрин 4 пользователя) — вместо накладки-поверхности две
+# таблицы рядом: левая с текстовыми колонками, правая с числами;
+# прокрутка по вертикали синхронная, горизонтальная у каждой своя.
 NUMBER_WIDTH_SCALE = 1.3
 # Год выбирается в окне: от условного начала ведения базы до далёкого
 # будущего — чтобы год можно было и нажать, и вписать руками.
@@ -177,17 +180,41 @@ class MonthSummaryDialog(QDialog):
             f"gridline-color:{styles.TABLE_GRID}}}"
             + styles.WIDE_SCROLLBAR
         )
-        self._setup_columns()
-        root.addWidget(self.table, stretch=1)
-        # v0.77.0: закреплённые левые колонки. Накладку надо
-        # переставлять всякий раз, как меняется размер таблицы, — иначе
-        # она останется на старом месте при разворачивании окна.
-        self.frozen_columns: FrozenColumns | None = None
+        # v0.89.18: закреплённые колонки — отдельная слева таблица
+        # (вместо накладки поверх основной: накладка «наезжала» на
+        # строки и «уезжала» вместе с прокруткой — скрин 4).
+        self.frozen_table: QTableWidget | None = None
         if self.FROZEN_COLUMNS:
-            self.table.installEventFilter(self)
-            self.frozen_columns = FrozenColumns(
-                self.table, min(self.FROZEN_COLUMNS, self.text_columns)
+            self.table.setVerticalScrollMode(
+                QAbstractItemView.ScrollMode.ScrollPerPixel
             )
+            # Основная таблица отдаёт текстовые колонки влево: в ней
+            # остаются только числа (месяцы, кварталы, «Год»).
+            self.table.setColumnCount(len(self.headers) - self.text_columns)
+            self.table.setHorizontalHeaderLabels(self.headers[self.text_columns:])
+            self.frozen_table = self._build_frozen_table()
+            self.table.installEventFilter(self)
+            self.frozen_table.installEventFilter(self)
+            row = QHBoxLayout()
+            row.setSpacing(0)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(self.frozen_table)
+            row.addWidget(self.table, stretch=1)
+            holder = QWidget()
+            holder.setLayout(row)
+            root.addWidget(holder, stretch=1)
+            # Колесо над левыми колонками листает основную таблицу
+            # (eventFilter), а вертикальная прокрутка синхронизируется
+            # в обе стороны — обе таблицы с одинаковыми высотами строк.
+            self.table.verticalScrollBar().valueChanged.connect(
+                self._sync_frozen_scroll
+            )
+            self.frozen_table.verticalScrollBar().valueChanged.connect(
+                self._sync_main_scroll
+            )
+        else:
+            root.addWidget(self.table, stretch=1)
+        self._setup_columns()
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
@@ -220,14 +247,21 @@ class MonthSummaryDialog(QDialog):
         return 1 + int(self.SHOW_VAT) + int(self.SHOW_NOTE)
 
     def _setup_columns(self) -> None:
-        """Первая колонка — по названию, остальные делят ширину поровну.
+        """Числовые колонки делят ширину поровну.
 
-        v0.34.0: в «Сводке оплат» колонка «НДС» — тоже по содержимому
-        (ставка короткая), числовые колонки делят остаток поровну.
+        v0.34.0: в «Сводке оплат» колонка «НДС» — по содержимому
+        (ставка короткая). v0.89.18: при закреплении текстовые колонки
+        живут в левой таблице — в основной только числа, все поровну.
         """
 
         header = self.table.horizontalHeader()
         header.setMinimumSectionSize(MIN_NUMBER_COLUMN)
+        if self.frozen_table is not None:
+            for column in range(self.table.columnCount()):
+                header.setSectionResizeMode(
+                    column, QHeaderView.ResizeMode.Stretch
+                )
+            return
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         # Текстовые колонки — название, ставка НДС и примечание — по
@@ -239,6 +273,51 @@ class MonthSummaryDialog(QDialog):
             )
         for column in range(text_columns, len(self.headers)):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
+
+    # --------------------------------------------------- закреплённые колонки
+    def _build_frozen_table(self) -> QTableWidget:
+        """Левая таблица с текстовыми колонками (v0.89.18).
+
+        Раньше закрепление делалось накладкой поверх основной таблицы
+        (``FrozenColumns``): строки «наезжали» друг на друга, а названия
+        «уезжали» при прокрутке (скрин 4 пользователя). Теперь это
+        отдельная таблица рядом: геометрия не считается вручную,
+        выравнивание — по одинаковым высотам строк и шапок.
+        """
+
+        count = min(self.FROZEN_COLUMNS, self.text_columns)
+        view = QTableWidget(0, count)
+        view.setHorizontalHeaderLabels(self.headers[:count])
+        view.verticalHeader().setVisible(False)
+        view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        view.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        view.setStyleSheet(self.table.styleSheet())
+        header = view.horizontalHeader()
+        header.setMinimumSectionSize(MIN_NUMBER_COLUMN)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        return view
+
+    def _sync_frozen_scroll(self, value: int) -> None:
+        """Прокрутка основной таблицы → левая та же (пиксели в пиксели)."""
+
+        if self.frozen_table is None:
+            return
+        bar = self.frozen_table.verticalScrollBar()
+        if bar.value() != value:
+            bar.setValue(value)
+
+    def _sync_main_scroll(self, value: int) -> None:
+        """Колесо над левой таблицей крутит основную (фильтр событий)."""
+
+        bar = self.table.verticalScrollBar()
+        if bar.value() != value:
+            bar.setValue(value)
 
     # ------------------------------------------------------------------ НДС
     @property
@@ -295,34 +374,54 @@ class MonthSummaryDialog(QDialog):
                 totals[index] += amount
         rows = list(lines) + [calc.payments_row(calc.TOTAL_ROW_TITLE, totals)]
         table = self.table
+        frozen = self.frozen_table
         table.setRowCount(len(rows))
-        # Первые колонки — название, (в «Сводке оплат») ставка НДС и
-        # примечание вида (v0.76.0).
-        text_columns = self.text_columns
+        if frozen is not None:
+            frozen.setRowCount(len(rows))
+        # Текст — название, (в «Сводке оплат») ставка НДС и примечание
+        # вида (v0.76.0); при закреплении он живёт в левой таблице,
+        # числа — в основной, у каждой таблицы свои колонки с нуля.
         for row, line in enumerate(rows):
             bold = row == len(rows) - 1  # строка «Всего»
-            values: list[object] = [line.name]
+            texts: list[object] = [line.name]
             if self.SHOW_VAT:
-                values.append(fmt_vat_rate(line.vat_rate))
+                texts.append(fmt_vat_rate(line.vat_rate))
             if self.SHOW_NOTE:
-                values.append(getattr(line, "note", "") or "")
-            values += list(line.months) + list(line.quarters) + [line.total]
-            for column, amount in enumerate(values):
-                text = amount if column < text_columns else _money(amount)
-                item = QTableWidgetItem(str(text))
+                texts.append(getattr(line, "note", "") or "")
+            numbers: list[object] = (
+                list(line.months) + list(line.quarters) + [line.total]
+            )
+
+            def make_item(value: object, money: bool) -> QTableWidgetItem:
+                item = QTableWidgetItem(
+                    _money(value) if money else str(value)
+                )
                 item.setFlags(Qt.ItemFlag.NoItemFlags)
-                if column >= text_columns:
+                if money:
                     item.setTextAlignment(_MONEY_ALIGN)
                 if bold:
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
-                table.setItem(row, column, item)
-        # Ширины и закреплённые колонки пересчитываем после каждого
-        # заполнения: строк становится то больше, то меньше.
+                return item
+
+            if frozen is not None:
+                for column, value in enumerate(texts):
+                    frozen.setItem(row, column, make_item(value, money=False))
+                for column, amount in enumerate(numbers):
+                    table.setItem(row, column, make_item(amount, money=True))
+            else:
+                values = texts + numbers
+                text_columns = self.text_columns
+                for column, amount in enumerate(values):
+                    table.setItem(
+                        row,
+                        column,
+                        make_item(amount, money=column >= text_columns),
+                    )
+        # Ширины пересчитываем после каждого заполнения: строк становится
+        # то больше, то меньше.
         self._apply_number_widths()
-        if self.frozen_columns is not None:
-            self.frozen_columns.relayout()
 
 
     def _apply_number_widths(self) -> None:
@@ -338,12 +437,19 @@ class MonthSummaryDialog(QDialog):
             return
         table = self.table
         header = table.horizontalHeader()
-        numeric = list(range(self.text_columns, len(self.headers)))
+        if self.frozen_table is not None:
+            # Текст живёт в левой таблице: в основной только числа,
+            # место под них — вся её ширина.
+            numeric = list(range(table.columnCount()))
+            taken = 0
+        else:
+            numeric = list(range(self.text_columns, len(self.headers)))
+            taken = sum(
+                table.columnWidth(column)
+                for column in range(self.text_columns)
+            )
         if not numeric:
             return
-        taken = sum(
-            table.columnWidth(column) for column in range(self.text_columns)
-        )
         free = table.viewport().width() - taken
         if free <= 0:
             return  # окно ещё не отрисовано — применим следующим разом
@@ -363,29 +469,32 @@ class MonthSummaryDialog(QDialog):
             table.setColumnWidth(column, width)
 
     def showEvent(self, event):  # noqa: N802 - имя из Qt
-        """Пересчитать закреплённые колонки, когда окно уже показано.
+        """Пересчитать ширины, когда окно уже показано.
 
-        v0.86.0: при первом показе таблица сообщает о размере раньше,
-        чем раскладка доходит до конца, и накладка оставалась короче
-        таблицы на несколько строк — левые колонки обрывались, а
-        выглядело это как «другая таблица, наклеенная сверху». Ждём,
-        пока размер станет настоящим, и переставляем ещё раз.
+        v0.89.18: при первом показе размер окна становится настоящим
+        позже, чем строится раскладка, — числовые колонки пересчитываем
+        ещё раз, когда окно увидит пользователь.
         """
 
         super().showEvent(event)
-        if self.frozen_columns is not None:
-            QTimer.singleShot(0, self.frozen_columns.relayout)
+        QTimer.singleShot(0, self._apply_number_widths)
 
     def eventFilter(self, watched, event):  # noqa: N802 - имя из Qt
-        """Переставить закреплённые колонки при изменении таблицы."""
+        """Колесо над левыми колонками и ширины при изменении таблицы."""
 
         if (
-            watched is self.table
-            and event.type() == QEvent.Type.Resize
-            and self.frozen_columns is not None
+            watched is self.frozen_table
+            and event.type() == QEvent.Type.Wheel
         ):
+            # Левая таблица без своей полосы: колесо отдаём ей —
+            # значение уйдёт в основную таблицу через _sync_main_scroll.
+            bar = self.frozen_table.verticalScrollBar()
+            delta = event.angleDelta().y()
+            if delta:
+                bar.setValue(bar.value() - delta)
+            return True
+        if watched is self.table and event.type() == QEvent.Type.Resize:
             self._apply_number_widths()
-            self.frozen_columns.relayout()
         return super().eventFilter(watched, event)
 
 
