@@ -251,20 +251,20 @@ def test_auto_backup_silent_when_disabled_or_unconfigured(qt_app, store, tmp_pat
     window.close()
 
 
-def test_org_report_has_no_restore_button(qt_app, store):
-    """Скрин 2: кнопка «Восстановить затраты» удалена из «Отчёта»."""
+def test_org_report_keeps_restore_button(qt_app, store):
+    """«Восстановить затраты оставляем» — уточнение пользователя (v0.89.18)."""
 
     from oplata.views.org_report_view import OrganizationReportDialog
 
     dialog = OrganizationReportDialog(store, date(2026, 1, 1))
     dialog.show()
     qt_app.processEvents()
-    assert not hasattr(dialog, "restore_expense_button")
+    assert hasattr(dialog, "restore_expense_button")
     texts = [
         button.text()
         for button in dialog.findChildren(QPushButton)
     ]
-    assert "Восстановить затраты" not in texts
+    assert "Восстановить затраты" in texts
     dialog.close()
 
 

@@ -139,8 +139,11 @@ class OrganizationReportDialog(QDialog):
         self.delete_expense_button = QPushButton("Удалить затраты")
         self.delete_expense_button.clicked.connect(self._delete_expense)
         self.delete_expense_button.setEnabled(not read_only)
-        # v0.89.18: кнопка «Восстановить затраты» убрана по скрину
-        # пользователя («скрин 2 удалить»).
+        # v0.89.18: сначала просили удалить («скрин 2»), потом
+        # уточнили — «Восстановить затраты оставляем»: кнопка на месте.
+        self.restore_expense_button = QPushButton("Восстановить затраты")
+        self.restore_expense_button.clicked.connect(self._restore_expense)
+        self.restore_expense_button.setEnabled(not read_only)
         self.unlock_button = QPushButton("Внести изменения")
         self.unlock_button.clicked.connect(self._unlock_report)
         self.unlock_button.setEnabled(not read_only)
@@ -185,6 +188,7 @@ class OrganizationReportDialog(QDialog):
         buttons.addStretch(1)
         buttons.addWidget(self.add_expense_button)
         buttons.addWidget(self.delete_expense_button)
+        buttons.addWidget(self.restore_expense_button)
         buttons.addWidget(self.unlock_button)
         buttons.addWidget(self.save_changes_button)
         close_button = QPushButton("Закрыть")
@@ -278,6 +282,26 @@ class OrganizationReportDialog(QDialog):
             rows.pop(line.key, None)
         else:
             rows["report_hidden:" + name] = ["1", "", "", ""]
+        self.store.save()
+        self.refresh()
+
+    def _restore_expense(self) -> None:
+        """Вернуть скрытую «Удалить затраты» строку из «Оплаты»."""
+
+        if self.read_only:
+            return
+        rows = self.store.data.org_report.years.get(str(self.current_year()), {})
+        names = sorted(key.removeprefix("report_hidden:") for key in rows if key.startswith("report_hidden:"))
+        if not names:
+            QMessageBox.information(self, "Восстановить затраты", "Скрытых строк затрат за этот год нет.")
+            return
+        name, ok = QInputDialog.getItem(self, "Восстановить затраты", "Строка затрат:", names, 0, False)
+        if not ok:
+            return
+        if any(self._locked(i) for i in range(4)):
+            QMessageBox.information(self, "Закрытый квартал", "Для восстановления нажмите «Внести изменения».")
+            return
+        rows.pop("report_hidden:" + name, None)
         self.store.save()
         self.refresh()
 
@@ -457,6 +481,7 @@ class OrganizationReportDialog(QDialog):
                 self._unlock_changes = False
             self.add_expense_button.setEnabled(not read_only)
             self.delete_expense_button.setEnabled(not read_only)
+            self.restore_expense_button.setEnabled(not read_only)
             self.unlock_button.setEnabled(not read_only)
             self.save_changes_button.setEnabled(not read_only and self._unlock_changes)
             self.hint_label.setText(self._access_hint())
