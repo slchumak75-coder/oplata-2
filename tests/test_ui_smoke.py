@@ -4979,6 +4979,25 @@ def test_payments_summary_freezes_first_three_columns(qt_app, store):
         table.verticalScrollBar().value()
     )
     assert frozen.item(0, 0).text() == "Поставщики"
+
+    # После отзывов на v0.89.18: левая таблица растёт под названия
+    # (ничего не обрезано, «НДС» и «Примечание» видны), колонки можно
+    # тянуть мышью, а прокрутка при перезаполнении возвращает
+    # «январь» на место.
+    from PySide6.QtWidgets import QHeaderView
+
+    assert frozen.width() >= frozen.horizontalHeader().length()
+    assert (
+        frozen.horizontalHeader().sectionResizeMode(0)
+        == QHeaderView.ResizeMode.Interactive
+    )
+    table.horizontalScrollBar().setValue(
+        table.horizontalScrollBar().maximum()
+    )
+    dialog.refresh()
+    qt_app.processEvents()
+    assert table.horizontalScrollBar().value() == 0, "январь должен быть первый"
+    assert frozen.width() >= frozen.horizontalHeader().length()
     dialog.close()
 
 
@@ -5141,9 +5160,11 @@ def test_payments_summary_button_opens_monthly_table(qt_app, store, monkeypatch)
     assert dialog.windowState() & Qt.WindowState.WindowMaximized
     frozen_header = frozen.horizontalHeader()
     for column in range(3):  # вид оплаты, НДС, примечание
+        # После отзывов на v0.89.18: колонки подогнаны под содержимое
+        # и остаются тянущимися мышью (Interactive).
         assert (
             frozen_header.sectionResizeMode(column)
-            == QHeaderView.ResizeMode.ResizeToContents
+            == QHeaderView.ResizeMode.Interactive
         )
     # v0.77.0: числовые колонки больше не делят остаток поровну — они
     # на 30 % шире своей доли (NUMBER_WIDTH_SCALE), поэтому у них

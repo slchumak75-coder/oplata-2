@@ -212,6 +212,10 @@ class MonthSummaryDialog(QDialog):
             self.frozen_table.verticalScrollBar().valueChanged.connect(
                 self._sync_main_scroll
             )
+            # Правка ширины колонки мышью двигает и саму таблицу.
+            self.frozen_table.horizontalHeader().sectionResized.connect(
+                self._sync_frozen_min
+            )
         else:
             root.addWidget(self.table, stretch=1)
         self._setup_columns()
@@ -302,6 +306,51 @@ class MonthSummaryDialog(QDialog):
         header.setMinimumSectionSize(MIN_NUMBER_COLUMN)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         return view
+
+    def _refit_frozen(self) -> None:
+        """Подогнать левую таблицу под содержимое и разрешить правку.
+
+        После отзывов на v0.89.18: ширина таблицы бралась из
+        ``sizeHint`` (256 px и не рос) — названия обрезались,
+        «Примечание» и «НДС» не влезали, колонку нельзя было
+        раздвинуть. Теперь ширина = содержимому (но не уже уже
+        заданной вручную), колонки тянутся мышью, а таблица растёт
+        вместе с ними. Прокрутка основной таблицы при перезаполнении
+        возвращается к началу — «январь» снова первый.
+        """
+
+        frozen = self.frozen_table
+        if frozen is None:
+            return
+        header = frozen.horizontalHeader()
+        widths = [
+            frozen.columnWidth(column) for column in range(frozen.columnCount())
+        ]
+        frozen.resizeColumnsToContents()
+        for column, old in enumerate(widths):
+            if frozen.columnWidth(column) < old:
+                frozen.setColumnWidth(column, old)
+        for column in range(frozen.columnCount()):
+            header.setSectionResizeMode(
+                column, QHeaderView.ResizeMode.Interactive
+            )
+        self._sync_frozen_min()
+        self.table.horizontalScrollBar().setValue(0)
+
+    def _sync_frozen_min(self, *_args) -> None:
+        """Минимальная ширина левой таблицы — её колонки целиком.
+
+        Работает и когда пользователь тащит границу колонки: ширина
+        меняется → минимум обновляется → виджет растёт или сжимается.
+        """
+
+        frozen = self.frozen_table
+        if frozen is None:
+            return
+        width = frozen.horizontalHeader().length()
+        if width and frozen.minimumWidth() != width:
+            frozen.setMinimumWidth(width)
+        frozen.updateGeometry()
 
     def _sync_frozen_scroll(self, value: int) -> None:
         """Прокрутка основной таблицы → левая та же (пиксели в пиксели)."""
@@ -420,8 +469,9 @@ class MonthSummaryDialog(QDialog):
                         make_item(amount, money=column >= text_columns),
                     )
         # Ширины пересчитываем после каждого заполнения: строк становится
-        # то больше, то меньше.
+        # то больше, то меньше; левую таблицу подгоняем под названия.
         self._apply_number_widths()
+        self._refit_frozen()
 
 
     def _apply_number_widths(self) -> None:
