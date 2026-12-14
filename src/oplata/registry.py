@@ -207,6 +207,11 @@ def _money(value: object) -> Decimal:
         text = str(value)
     else:
         text = str(value).strip()
+        # Пустая ячейка, пробелы, неразрывные пробелы или прочерк —
+        # суммы нет вовсе (так1С и Excel показывают пустое поле);
+        # это не ошибка формата.
+        if not text.strip("-–—.,' \u00a0\u202f\t"):
+            raise ValueError("нет суммы")
         if not _MONEY_RE.fullmatch(text):
             raise ValueError("непонятный формат суммы")
         for sep in (" ", "'", "\u00a0", "\u202f", "\u2019"):
@@ -604,9 +609,13 @@ def plan_registry(registry: Registry, data: AppData, base_key: str,
         for message in row.issues:
             # Возврат покупателя без суммы не разносится и не
             # останавливает остальную загрузку (запрос владельца):
-            # строка остаётся в предпросмотре с пояснением, а
+            # пустая ячейка, прочерк, ноль или мусор в сумме — суммы
+            # нет, строка остаётся в предпросмотре с пояснением, а
             # реализации, отчёты и возвраты с суммой записываются.
-            if row.kind == RETURN and message == "нет суммы":
+            # Прочие проблемы возврата (дата, номер, валюта) блокируют
+            # как раньше.
+            if (row.kind == RETURN and row.amount is None
+                    and ("сумм" in message or "знаков" in message)):
                 continue
             issues.append(f"Строка {row.row_number}: {message}.")
 

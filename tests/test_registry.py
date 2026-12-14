@@ -599,3 +599,50 @@ def test_return_without_sum_is_skipped_without_blocking_load(tmp_path):
     assert ("report", "100.00") in amounts
     assert ("report", "50.00") in amounts
     assert store.data.operations  # реализация легла
+
+
+def test_return_with_blank_dash_or_garbage_sum_never_blocks(tmp_path):
+    """Пустая ячейка, пробел, прочерк и мусор в сумме возврата не мешают.
+
+    В реальном файле сумма возврата бывает пустой строкой, пробелом
+    или прочерком — раньше это давало «непонятный формат суммы»
+    (красная строка и остановка всей записи). Теперь возврат просто
+    не разносится, а остальное записывается. Реализация с прочерком
+    по-прежнему блокирует: это другая ошибка, её не трогали.
+    """
+    store = store_with_partners(tmp_path)
+    path = workbook(tmp_path / "registry.xlsx", [
+        document("Реализация (Товары)", 21, "200.00",
+                 status="Проведен", unp=444555666),
+        document("Отчет ККМ (Касса)", 31, "100.00"),
+        document("Отчет ККМ (Касса)", 32, "50.00"),
+        document("Возврат от покупателя (Товары)", 41, ""),
+        document("Возврат от покупателя (Товары)", 42, " "),
+        document("Возврат от покупателя (Товары)", 43, "-"),
+        document("Возврат от покупателя (Товары)", 44, "\u00a0"),
+        document("Возврат от покупателя (Товары)", 45, "5,4a"),
+        document("Возврат покупателя (Товары)", 46, "4.00"),
+    ])
+    registry, snapshot, plan = prepare(store, path)
+
+    # Пустая ячейка объясняется как «нет суммы», а не «непонятный формат».
+    blank = next(row for row in registry.rows if row.number == "41")
+    assert blank.issues == ("нет суммы",)
+    # Ни одна из пустых сумм не блокирует план и не разносится.
+    assert not plan.issues, plan.issues
+    assert [str(change.amount) for change in plan.changes
+            if change.kind == RETURN] == ["4.00"]
+    commit_registry_plan(store, snapshot, plan)
+    returns = [item for item in store.data.kkm_reports
+               if item.kind == KKM_KIND_RETURN]
+    assert [item.amount for item in returns] == ["4.00"]
+
+    # Реализация с прочерком — по-прежнему ошибка и остановка.
+    blocked = workbook(tmp_path / "blocked.xlsx", [
+        document("Реализация (Товары)", 22, "-",
+                 status="Проведен", unp=444555666),
+    ])
+    plan2 = plan_registry(parse_registry(blocked), store.data,
+                          BASE_MIR, {})
+    assert any("нет суммы" in issue for issue in plan2.issues)
+    assert plan2.candidate is None
