@@ -1063,6 +1063,47 @@ def test_data_calendar_marks_days_and_saves_explicitly(qt_app, store):
     window.close()
 
 
+def test_calendar_save_moves_saved_operation_due_off_holiday(qt_app, store):
+    """Сохранение календаря переносит записанный срок прихода с выходного.
+
+    Жалоба владельца: срок 01.01.2027 записан при вводе, календарь
+    ставит 1 января выходным — в журнале оплата должна стать
+    04.01.2027, а не остаться на праздничный день.
+    """
+    from datetime import date
+
+    from oplata.app import MainWindow
+    from oplata.models import Counterparty, Operation
+    from oplata.storage import DataStore
+
+    supplier = Counterparty(name="ООО «ОМА»", deferment_days=30)
+    store.data.suppliers.append(supplier)
+    store.data.operations.append(
+        Operation(
+            kind="Приход",
+            counterparty_id=supplier.id,
+            date="2026-12-02",
+            amount="1018.80",
+            due_date="2027-01-01",  # записан до отметки календаря
+        )
+    )
+    window = MainWindow(store)
+    calendar = window.data_view
+    calendar.year = 2027
+    calendar.refresh()
+
+    new_year = date(2027, 1, 1)
+    calendar.chk_off.setChecked(True)
+    calendar._on_day_clicked(new_year)
+    assert calendar.save_calendar()
+
+    op = store.data.operations[-1]
+    assert op.due_date == "2027-01-04"
+    persisted = DataStore(store.path).data.operations[-1]
+    assert persisted.due_date == "2027-01-04"
+    window.close()
+
+
 def test_customer_sale_table_and_direct_input(qt_app, store):
     """Покупатели: «Реализация/Оплата», без «Долга» и без срока оплаты."""
     from datetime import date

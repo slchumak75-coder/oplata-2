@@ -65,7 +65,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import local_settings, styles, updates
+from .. import calc, local_settings, styles, updates
 from .. import __version__
 from ..access import (
     BASE_KORELICHI,
@@ -1901,6 +1901,9 @@ class DataView(QWidget):
             self._update_save_state("Изменений нет")
             return False
         self.store.data.day_overrides = dict(self._pending_overrides)
+        # Записанные сроки оплаты считались по старому календарю —
+        # переносим попавшие на выходные вперёд (v0.89.24).
+        calc.recompute_due_dates(self.store.data)
         self.store.save()
         self._update_save_state("Сохранено")
         if self.on_calendar_saved is not None:

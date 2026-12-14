@@ -254,6 +254,58 @@ def test_due_date_rules():
     assert calc.raw_due_date(date(2026, 10, 27), realization) == date(2026, 10, 27)
 
 
+def test_calendar_change_moves_saved_due_dates_forward():
+    """Смена календаря переносит записанные сроки на ближайший рабочий день.
+
+    Срок записывается при вводе по当时的 календарю: поставка 02.12.2026
+    + 30 дней = 01.01.2027. Когда владелец ставит 1 января выходным
+    («Настройка календаря»), сохранённый срок должен стать 04.01.2027 —
+    иначе журнал показывает оплату на праздничный день. Сдвиг только
+    вперёд: снятие отметки срок не возвращает (оплата не становится
+    срочнее без правки самой операции).
+    """
+    supplier = Counterparty(id="s1", name="ООО «ОМА»", deferment_days=30)
+    op = Operation(kind=KIND_INCOME, id="o1", counterparty_id="s1",
+                   date="2026-12-02", amount="1018.80",
+                   due_date="2027-01-01")
+    data = AppData(suppliers=[supplier], operations=[op])
+
+    # Календарь пуст: 01.01.2027 — пятница, срок не двигается.
+    assert calc.recompute_due_dates(data) == 0
+    assert op.due_date == "2027-01-01"
+
+    # Ставим 1 января выходным — срок уходит на понедельник 04.01
+    # (2 и 3 января — выходные по календарю).
+    data.day_overrides["2027-01-01"] = "off"
+    assert calc.recompute_due_dates(data) == 1
+    assert op.due_date == "2027-01-04"
+
+    # Повторный пересчёт ничего не двигает.
+    assert calc.recompute_due_dates(data) == 0
+
+    # Срок на рабочий день при пустом календаре не меняется.
+    op2 = Operation(kind=KIND_INCOME, id="o3", counterparty_id="s1",
+                    date="2026-12-10", amount="50.00",
+                    due_date="2026-12-14")  # понедельник
+    data.operations.append(op2)
+    assert calc.recompute_due_dates(data) == 0
+
+    # «Оплата» и «Реализация» срока не имеют и не пересчитываются.
+    pay = Operation(kind="Оплата", id="o2", counterparty_id="s1",
+                    date="2026-12-05", amount="100.00", due_date="")
+    data.operations.append(pay)
+    assert calc.recompute_due_dates(data) == 0
+    assert pay.due_date == ""
+
+    # Пустой срок старой записи заполняется по формуле с календарём.
+    old = Operation(kind=KIND_INCOME, id="o4", counterparty_id="s1",
+                    date="2026-12-02", amount="10.00", due_date="")
+    data.operations.append(old)
+    assert calc.recompute_due_dates(data) == 1
+    # 02.12 + 30 = 01.01 (выходной в календаре) -> 04.01.2027
+    assert old.due_date == "2027-01-04"
+
+
 def test_debt_is_archival_payment_does_not_reduce_it():
     """Требование пользователя (v0.3.1): сумма из «Долга» не исчезает.
 

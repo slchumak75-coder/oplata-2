@@ -874,6 +874,44 @@ def operation_due_date(
     return payment_due_date(delivery, counterparty, day_overrides)
 
 
+def recompute_due_dates(data: AppData) -> int:
+    """Перенести записанные сроки оплаты на ближайший рабочий день.
+
+    Срок считается при вводе по当时的 отметкам календаря. Когда владелец
+    ставит/снимает выходной в «Настройке календаря», сохранённые сроки
+    «Прихода», попавшие на не-рабочий день, сдвигаются вперёд — иначе
+    журнал и таблицы показывают оплату на праздничный день. Сдвиг только
+    вперёд: снятие отметки срок не возвращает (оплата не становится
+    срочнее без правки самой операции). Пустые сроки старых записей
+    заполняются по действующей формуле. Возвращает число изменённых
+    операций.
+    """
+    changed = 0
+    for op in data.operations:
+        if op.kind != KIND_INCOME:
+            continue
+        if op.due_date:
+            try:
+                due = date.fromisoformat(op.due_date)
+            except ValueError:
+                continue
+            new_due = next_working_day(due, data.day_overrides)
+        else:
+            counterparty = find_counterparty(data, op.counterparty_id)
+            if counterparty is None:
+                continue
+            try:
+                delivery = date.fromisoformat(op.date)
+            except ValueError:
+                continue
+            new_due = payment_due_date(delivery, counterparty,
+                                       data.day_overrides)
+        if new_due.isoformat() != op.due_date:
+            op.due_date = new_due.isoformat()
+            changed += 1
+    return changed
+
+
 def kkm_month_totals(
     data: AppData, year: int, month: int
 ) -> tuple[Decimal, Decimal, Decimal]:
