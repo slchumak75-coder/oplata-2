@@ -41,6 +41,11 @@ DATE = r"\d{2}\.\d{2}\.\d{4}"
 AMOUNT = r"\d[\d ]*,\d{2}"
 
 RE_UNP = re.compile(r"УНП:\s*(\d+)")
+# УНП в окне с названием организации («УНП ФП:», «УНП ФБ:») важнее
+# шапочного «УНП:» (запрос владельца, вм03/вм07): это УНП того, кому
+# реально ушли деньги (налог, взнос), и разнос идёт по нему. Если
+# такой записи нет — действует прежнее правило с «УНП:».
+RE_UNP_PRIORITY = re.compile(r"УНП\s*Ф[ПБ]\s*:\s*(\d+)")
 RE_FACT_DATE = re.compile(
     r"Фактическая дата и время совершения операции:\s*(" + DATE + r")"
 )
@@ -129,6 +134,12 @@ class StatementRow:
     date: str  # ДД.ММ.ГГГГ — как в файле
     unp: str
     name: str
+    # УНП из шапки операции («БИК: … УНП: …»). Когда в окне названия
+    # есть «УНП ФП/ФБ», ``unp`` становится приоритетным для разноса,
+    # а шапочный остаётся здесь: ключи повторного разноса
+    # (import_key/row_key) держатся на нём — строка файла
+    # узнаётся прежними версиями и после обновления.
+    header_unp: str = ""
     # v0.71.0: счёт контрагента из шапки операции («Счет: BY85 …»).
     # Это **не** наш счёт (он в ``Statement.account``), а счёт того,
     # кому или от кого ушли деньги. Ищется ключевыми словами правил.
@@ -185,7 +196,10 @@ class StatementRow:
         """
 
         side = "in" if self.is_incoming else "out"
-        return f"{self.date}|{self.unp}|{self.amount}|{side}"
+        # Ключ держим на шапочном УНП: он один и тот же у любой
+        # версии программы, а приоритетный «УНП ФП/ФБ» (v0.89.21)
+        # появился позже — прежние записи должны находиться.
+        return f"{self.date}|{self.header_unp or self.unp}|{self.amount}|{side}"
 
     def row_key(self) -> str:
         """«Мягкий» ключ строки: дата, УНП и направление (v0.65.0).
@@ -199,7 +213,8 @@ class StatementRow:
         """
 
         side = "in" if self.is_incoming else "out"
-        return f"{self.date}|{self.unp}|{side}"
+        # Как import_key: мягкий ключ — на шапочном УНП (см. выше).
+        return f"{self.date}|{self.header_unp or self.unp}|{side}"
 
 
 def stored_row_key(key: str) -> str:
@@ -493,6 +508,7 @@ def parse_statement_text(text: str) -> Statement:
     # Накапливаемые поля текущей операции.
     doc_date = ""
     unp = ""
+    unp_priority = ""  # УНП из строки названия («УНП ФП/ФБ»)
     account = ""
     name = ""
     purpose: list[str] = []
@@ -504,7 +520,7 @@ def parse_statement_text(text: str) -> Statement:
 
     def finish(operation_date: str) -> None:
         """Закрыть операцию: всё, что собрали, уходит в строку."""
-        nonlocal unp, account, name, purpose, incoming, outgoing, in_purpose, started, pending_amount
+        nonlocal unp, unp_priority, account, name, purpose, incoming, outgoing, in_purpose, started, pending_amount
         if pending_amount is not None:
             raise StatementError("Суммы операции в выписке разбиты или неполны; проверьте файл.")
         if not started:
@@ -516,7 +532,9 @@ def parse_statement_text(text: str) -> Statement:
         rows.append(
             StatementRow(
                 date=operation_date,
-                unp=unp,
+                # Приоритетный УНП из окна названия побеждает шапочный.
+                unp=unp_priority or unp,
+                header_unp=unp,
                 account=account,
                 name=" ".join(name.split()),
                 incoming=incoming,
@@ -525,7 +543,8 @@ def parse_statement_text(text: str) -> Statement:
                 commission=commission,
             )
         )
-        unp, account, name, purpose = "", "", "", []
+        unp, unp_priority = "", ""
+        account, name, purpose = "", "", []
         incoming = outgoing = Decimal("0")
         in_purpose = False
         started = False
@@ -551,6 +570,15 @@ def parse_statement_text(text: str) -> Statement:
         if match := RE_FACT_DATE.search(line):
             finish(match.group(1))
             continue
+
+        if match := RE_UNP_PRIORITY.search(line):
+            # Приоритетный УНП из окна с названием/назначением:
+            # применяем при закрытии операции — порядок строк не важен.
+            unp_priority = match.group(1)
+            started = True
+            if not in_purpose:
+                # Своя строка УНП не должна стать наименованием.
+                continue
 
         if in_purpose:  # продолжение назначения платежа
             purpose.append(line)

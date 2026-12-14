@@ -9410,8 +9410,10 @@ def test_budget_statement_totals_match_file_turnover(qt_app):
     rows = {(row.unp, str(row.amount)): row for row in statement.rows}
     # ГУ МФ: 300,00 — подоходный налог (код 00101), 800,00 — взносы
     # (код 03511). Прежде читалось 101 300,00 и 3 511 800,00.
-    assert ("500563252", "300.00") in rows
-    assert ("500563252", "800.00") in rows
+    # УНП берётся из окна названия («УНП ФБ:»), а не из шапки:
+    # налог и взносы — разные УНП при одном шапочном 500563252.
+    assert ("500105025", "300.00") in rows
+    assert ("504424002", "800.00") in rows
     assert [str(row.amount) for row in statement.rows] == [
         "1.00",
         "100.00",
@@ -9493,13 +9495,24 @@ def _store_with_millions(store):
     )
 
     store.data.bank.unp = "100325912"
+    # Карточки — под приоритетные УНП «УНП ФБ» из окна названия
+    # (v0.89.21): по шапочному 500563252 строка их не узнаёт. По
+    # два вида на каждый УНП — как и раньше, выбор не однозначен.
     add_other_payment(
         store.data, "ГУ МФ ПО ГРОДНЕНСКОЙ ОБЛАСТИ", "2026-10-21", OUTGOING,
-        unp="500563252", note="ПОДОХОДНЫЙ НАЛОГ ИЗ ЗАРАБОТНОЙ ПЛАТЫ",
+        unp="500105025", note="ПОДОХОДНЫЙ НАЛОГ ИЗ ЗАРАБОТНОЙ ПЛАТЫ",
     )
     add_other_payment(
         store.data, "ГУ МФ ПО ГРОДНЕНСКОЙ ОБЛАСТИ (2)", "2026-10-21", OUTGOING,
-        unp="500563252", note="ОПЛАТА СТРАХОВЫХ ВЗНОСОВ",
+        unp="504424002", note="ОПЛАТА СТРАХОВЫХ ВЗНОСОВ",
+    )
+    add_other_payment(
+        store.data, "ГУ МФ ПО ГРОДНЕНСКОЙ ОБЛАСТИ (3)", "2026-10-21", OUTGOING,
+        unp="500105025", note="ЗЕМЕЛЬНЫЙ НАЛОГ",
+    )
+    add_other_payment(
+        store.data, "ГУ МФ ПО ГРОДНЕНСКОЙ ОБЛАСТИ (4)", "2026-10-21", OUTGOING,
+        unp="504424002", note="ПРОЧИЕ ВЗНОСЫ",
     )
     set_daily_other_payment(
         store.data, "ГУ МФ ПО ГРОДНЕНСКОЙ ОБЛАСТИ", "2026-10-21",
@@ -9963,8 +9976,9 @@ def test_statement_asks_choice_only_for_rows_with_several_cards(qt_app, store):
     """v0.68.0: выбор нужен только там, где карточек и правда несколько.
 
     В выписке в7.pdf просить выбор должны ровно две строки — 300,00 и
-    800,00 (УНП ГУ МФ, три карточки). Строка ООО «МИРСЕРВИССИТИ» с
-    одной карточкой разносится сама.
+    800,00: у каждой два вида оплаты на её «УНП ФБ» из окна названия
+    (шапочный УНП 500563252 общий, но разнос идёт по приоритетному).
+    Строка ООО «МИРСЕРВИССИТИ» с одной карточкой разносится сама.
     """
 
     from oplata.models import (
@@ -9976,14 +9990,15 @@ def test_statement_asks_choice_only_for_rows_with_several_cards(qt_app, store):
     from oplata.statement import parse_statement
     from oplata.statement_match import TARGET_CHOOSE
 
-    for name, note in (
-        ("ГУ МФ", "ПОДОХОДНЫЙ НАЛОГ"),
-        ("ГУ МФ (2)", "СТРАХОВЫЕ ВЗНОСЫ"),
-        ("ГУ МФ (3)", "ЗЕМЕЛЬНЫЙ НАЛОГ"),
+    for name, note, unp in (
+        ("ГУ МФ", "ПОДОХОДНЫЙ НАЛОГ", "500105025"),
+        ("ГУ МФ (2)", "ПОДОХОДНЫЙ НАЛОГ (2)", "500105025"),
+        ("ГУ МФ (3)", "СТРАХОВЫЕ ВЗНОСЫ", "504424002"),
+        ("ГУ МФ (4)", "СТРАХОВЫЕ ВЗНОСЫ (2)", "504424002"),
     ):
         add_other_payment(
             store.data, name, "2026-10-21", OUTGOING,
-            unp="500563252", note=note,
+            unp=unp, note=note,
         )
     set_daily_other_payment(
         store.data, "ГУ МФ", "2026-10-15", Decimal("500")
