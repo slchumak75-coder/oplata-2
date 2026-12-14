@@ -364,7 +364,9 @@ def test_full_ui_import_refreshes_week_kkm_summary_report_and_journal(qt_app, tm
     assert customer.table.item(FIRST_DATA_ROW, customer._day_column(1, 0)).text() == "23,00"
     mark = customer.table.item(FIRST_DATA_ROW, customer._day_column(1, customer.mark_index))
     assert mark.background().color().name() == styles.MARK_IN_WORK
-    assert window.kkm_view.table.item(12, 4 + COL_AMOUNT).text() == "40,00"
+    # 10.11.2026 — вторник: слот 1 недели 09–15, третий столбец
+    # (v0.89.24 — столбцы-недели Пн→Вс).
+    assert window.kkm_view.table.item(4, 8 + COL_AMOUNT).text() == "40,00"
     assert window.summary_view.value_text("month_kkm_total") == "40,00"
     assert window.summary_view.value_text("month_sale_invoiced") == "0,00"
     kkm_row = next(i for i in range(report.table.rowCount())

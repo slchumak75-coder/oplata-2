@@ -3,6 +3,9 @@
 Правила, заданные пользователем:
 
 * таблица **на месяц**, столбцы **Дата / Отчет / Сумма**;
+* столбцы — **недели по семь дней, сверху вниз Пн→Вс** (как в
+  календаре): первый столбец начинается с понедельника месяца,
+  дни чужого месяца в нём пустые;
 * на одну дату приходится несколько строк: в базе **МИР** — две
   «Отчет ККМ» и одна «Возврат покупателя» (порядок именно такой),
   в базе **КОРЕЛИЧИ** — одна «Отчет ККМ» и одна «Возврат покупателя»
@@ -44,11 +47,9 @@ from ..widgets import AmountLineEdit, arrow_button
 
 COL_DATE, COL_KIND, COL_AMOUNT = range(3)
 HEADERS = ("Дата", "Отчет", "Сумма")
-# v0.43.0: таблица стоит **тремя вертикальными рядами** по 10 дней —
-# так весь месяц виден сразу, без вертикальной прокрутки. Между
-# рядами — узкое вертикальное поле-разделитель (колонка без данных).
-BLOCKS = 3
-DAYS_PER_BLOCK = 10
+# v0.89.24: столбцы — **недели по семь дней, сверху вниз Пн→Вс**
+# (запрос владельца: «как в календаре»). Столбцов столько, сколько
+# недель попадает в месяц (4…6); между ними — узкое поле-разделитель.
 COLUMNS_PER_BLOCK = len(HEADERS)
 # v0.47.0: строка таблицы не сжимается ниже этой высоты. Полный месяц —
 # это 30 строк (10 дней × 3 строки у МИР); в окне в половину экрана
@@ -79,11 +80,6 @@ ZEBRA_ODD = styles.PAGE_BG        # очень светлый песок
 # v0.45.0: у каждого вертикального ряда своя обводка (цвет границы
 # программы); поля между рядами не закрашиваются.
 BLOCK_FRAME = styles.BORDER
-COLUMN_COUNT = BLOCKS * COLUMNS_PER_BLOCK + (BLOCKS - 1)
-SEPARATOR_COLUMNS = tuple(
-    block * (COLUMNS_PER_BLOCK + 1) + COLUMNS_PER_BLOCK
-    for block in range(BLOCKS - 1)
-)
 
 
 def _block_first_column(block: int) -> int:
@@ -93,11 +89,9 @@ def _block_first_column(block: int) -> int:
 
 
 def _is_amount_column(column: int) -> bool:
-    """Колонка «Сумма» одного из трёх рядов (v0.43.0)."""
+    """Колонка «Сумма» одного из недельных столбцов (v0.89.24)."""
 
-    return column not in SEPARATOR_COLUMNS and (
-        column % (COLUMNS_PER_BLOCK + 1) == COL_AMOUNT
-    )
+    return column % (COLUMNS_PER_BLOCK + 1) == COL_AMOUNT
 # v0.42.0: данные ячейки — «дата|номер строки»; по ним обработчик
 # находит запись, которую надо сохранить.
 META_ROLE = Qt.ItemDataRole.UserRole
@@ -108,8 +102,8 @@ class _AmountDelegate(QStyledItemDelegate):
     """Редактор суммы в ячейке: без мешающих нулей (AmountLineEdit).
 
     v0.45.0: тот же делегат рисует **обводку вертикального ряда**: у
-    каждого из трёх рядов дней своя рамка, а поля между рядами
-    остаются пустыми (не закрашиваются).
+    каждого столбца-недели своя рамка, а поля между рядами остаются
+    пустыми (не закрашиваются).
     """
 
     def createEditor(self, parent, option, index):  # Qt API: имя задано Qt
@@ -282,33 +276,30 @@ class KkmView(QWidget):
         last = calendar.monthrange(year, month)[1]
         return [date(year, month, day) for day in range(1, last + 1)]
 
-    def _day_blocks(self, days: list[date]) -> list[list[date]]:
-        """Разбить дни месяца на ``BLOCKS`` вертикальных рядов по 10 дней.
+    def _day_blocks(self, days: list[date]) -> list[list[date | None]]:
+        """Разбить месяц на недели: столбцы по 7 дней, сверху вниз Пн→Вс.
 
-        v0.43.0: весь месяц должен быть виден сразу, поэтому дни идут не
-        одним столбцом, а тремя: 1–10, 11–20, 21–31 (в последнем ряду
-        остаток — 8–11 дней в зависимости от месяца).
+        v0.89.24 (запрос владельца): столбцы как в календаре — каждый
+        столбец это календарная неделя от понедельника до воскресенья.
+        Неделя, в которой месяц начался не с понедельника, получает
+        пустые слоты для дней чужого месяца (слева остаются пустые
+        строки). Столбцов 4…6 в зависимости от месяца.
         """
 
-        if self.store.base_key == "mir":
-            return [days[start:start + 6] for start in range(0, len(days), 6)]
-        size = len(days)
-        per_block = min(DAYS_PER_BLOCK, size)
-        blocks = [
-            days[start : start + per_block]
-            for start in range(0, size, per_block)
+        weeks: list[dict[int, date]] = [{}]
+        for day in days:
+            if day.weekday() == 0:  # понедельник — новая неделя
+                weeks.append({})
+            weeks[-1][day.weekday()] = day
+        return [
+            [week.get(slot) for slot in range(7)]
+            for week in weeks
         ]
-        # Месяц в 31 день: третий ряд забирает остаток (11-й день).
-        if len(blocks) > BLOCKS:
-            blocks = blocks[: BLOCKS - 1] + [
-                days[(BLOCKS - 1) * per_block :]
-            ]
-        return blocks
 
     def _fill_table(self) -> None:
         days = self._month_days()
         blocks = self._day_blocks(days)
-        desired_blocks = len(blocks) if self.store.base_key == "mir" else BLOCKS
+        desired_blocks = len(blocks)
         if desired_blocks != self._blocks:
             self._setup_columns(desired_blocks)
         kinds = self._day_kinds()
@@ -321,6 +312,16 @@ class KkmView(QWidget):
             for block_index, block in enumerate(blocks):
                 first = _block_first_column(block_index)
                 for day_index, day in enumerate(block):
+                    if day is None:
+                        # Слот чужого месяца (неделя началась не с
+                        # понедельника) — пустые строки без данных:
+                        # ячейки есть (сетка ровная), но ничего не
+                        # несут и не редактируются.
+                        for slot in range(len(kinds)):
+                            row = day_index * len(kinds) + slot
+                            for shift in (COL_DATE, COL_KIND, COL_AMOUNT):
+                                self._put(row, first + shift, "")
+                        continue
                     day_iso = day.isoformat()
                     # v0.44.0: зебра по дням — у всех строк одного дня
                     # одинаковый цвет (светлый/светло-песочный);
@@ -399,27 +400,29 @@ class KkmView(QWidget):
             self._fit_columns()
             return
         fixed = 0
-        for block in range(BLOCKS):
+        for block in range(self._blocks):
             first = _block_first_column(block)
             fixed += self.table.columnWidth(first + COL_DATE)
             fixed += self.table.columnWidth(first + COL_KIND)
-        gaps = len(SEPARATOR_COLUMNS)
+        gaps = max(self._blocks - 1, 1)
         gap = SEPARATOR_WIDTH
         # Доля одного ряда без полей; «Сумма» — треть доли (вдвое у́же v0.45.0).
-        share = max(viewport - fixed, 0) / BLOCKS
+        share = max(viewport - fixed, 0) / self._blocks
         amount = max(int(share * AMOUNT_WIDTH_RATIO), AMOUNT_MIN_WIDTH)
-        if fixed + amount * BLOCKS + gap * gaps > viewport:
+        if fixed + amount * self._blocks + gap * gaps > viewport:
             # Окно узкое: сначала сжимаем поле, потом «Сумму».
-            gap = max(4, (viewport - fixed - amount * BLOCKS) // gaps)
-        if fixed + amount * BLOCKS + gap * gaps > viewport:
-            amount = max(60, (viewport - fixed - 4 * gaps) // BLOCKS)
-            gap = max(4, (viewport - fixed - amount * BLOCKS) // gaps)
-        for block in range(BLOCKS):
+            gap = max(4, (viewport - fixed - amount * self._blocks) // gaps)
+        if fixed + amount * self._blocks + gap * gaps > viewport:
+            amount = max(60, (viewport - fixed - 4 * gaps) // self._blocks)
+            gap = max(4, (viewport - fixed - amount * self._blocks) // gaps)
+        for block in range(self._blocks):
             self.table.setColumnWidth(
                 _block_first_column(block) + COL_AMOUNT, amount
             )
-        for column in SEPARATOR_COLUMNS:
-            self.table.setColumnWidth(column, gap)
+        for block in range(self._blocks - 1):
+            self.table.setColumnWidth(
+                _block_first_column(block) + COLUMNS_PER_BLOCK, gap
+            )
 
     def eventFilter(self, watched, event):
         if watched is self.table.viewport() and event.type() == QEvent.Type.Resize:
