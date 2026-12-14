@@ -601,7 +601,14 @@ def plan_registry(registry: Registry, data: AppData, base_key: str,
     if not registry.rows:
         issues.append("В реестре нет документов для загрузки.")
     for row in registry.rows:
-        issues.extend(f"Строка {row.row_number}: {message}." for message in row.issues)
+        for message in row.issues:
+            # Возврат покупателя без суммы не разносится и не
+            # останавливает остальную загрузку (запрос владельца):
+            # строка остаётся в предпросмотре с пояснением, а
+            # реализации, отчёты и возвраты с суммой записываются.
+            if row.kind == RETURN and message == "нет суммы":
+                continue
+            issues.append(f"Строка {row.row_number}: {message}.")
 
     for items, title in ((data.suppliers, "поставщиков"), (data.customers, "покупателей")):
         ids = [item.id for item in items]

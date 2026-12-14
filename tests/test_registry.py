@@ -559,3 +559,43 @@ def test_mir_overflow_returns_is_never_silently_dropped(tmp_path):
     assert any('возвратов покупателя больше двух' in issue for issue in plan.issues)
     korelichi = plan_registry(registry, store.data, BASE_KORELICHI, {})
     assert not korelichi.issues and korelichi.changes[0].amount == Decimal('30.00')
+
+
+def test_return_without_sum_is_skipped_without_blocking_load(tmp_path):
+    """Возврат без суммы не разносится и не останавливает загрузку.
+
+    Запрос владельца: «при загрузке реестра, если в возврате
+    покупателя нет суммы, он не разносится» — остальные документы
+    (реализации, отчёты, возвраты с суммой) записываются нормально.
+    В предпросмотре строка остаётся красной с пояснением.
+    """
+    store = store_with_partners(tmp_path)
+    path = workbook(tmp_path / "registry.xlsx", [
+        document("Реализация (Товары)", 21, "200.00",
+                 status="Проведен", unp=444555666),
+        document("Отчет ККМ (Касса)", 31, "100.00"),
+        document("Отчет ККМ (Касса)", 32, "50.00"),
+        document("Возврат от покупателя (Товары)", 41, None),  # без суммы
+        document("Возврат покупателя (Товары)", 42, "4.00"),
+    ])
+    registry, snapshot, plan = prepare(store, path)
+
+    # Строка возврата без суммы видна и объяснена...
+    blank = next(row for row in registry.rows if row.number == "41")
+    assert any("нет суммы" in issue for issue in blank.issues)
+    # ...но не блокирует план и не разносится.
+    assert not any("нет суммы" in issue for issue in plan.issues)
+    assert [str(change.amount) for change in plan.changes
+            if change.kind == RETURN] == ["4.00"]
+    assert [str(change.amount) for change in plan.changes
+            if change.kind == SALE] == ["200.00"]
+    assert plan.candidate is not None  # план готов к записи
+
+    # Остальное записывается: реализация, отчёты и возврат с суммой.
+    commit_registry_plan(store, snapshot, plan)
+    amounts = [(item.kind, str(item.amount))
+               for item in store.data.kkm_reports]
+    assert ("return", "4.00") in amounts
+    assert ("report", "100.00") in amounts
+    assert ("report", "50.00") in amounts
+    assert store.data.operations  # реализация легла
