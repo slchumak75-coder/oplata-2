@@ -322,7 +322,7 @@ def test_missing_users_in_shared_directory_blocks_import(qt_app, tmp_path, monke
 
 def test_full_ui_import_refreshes_week_kkm_summary_report_and_journal(qt_app, tmp_path, monkeypatch):
     from oplata import styles
-    from oplata.views.kkm_view import COL_AMOUNT
+    from oplata.views.kkm_view import COL_AMOUNT, _block_first_column
     from oplata.views.week_view import FIRST_DATA_ROW
 
     store = make_store(tmp_path)
@@ -365,8 +365,11 @@ def test_full_ui_import_refreshes_week_kkm_summary_report_and_journal(qt_app, tm
     mark = customer.table.item(FIRST_DATA_ROW, customer._day_column(1, customer.mark_index))
     assert mark.background().color().name() == styles.MARK_IN_WORK
     # 10.11.2026 — вторник: слот 1 недели 09–15, третий столбец
-    # (v0.89.24 — столбцы-недели Пн→Вс).
-    assert window.kkm_view.table.item(4, 8 + COL_AMOUNT).text() == "40,00"
+    # (v0.89.24 — столбцы-недели Пн→Вс; v0.89.26 — со сдвигом
+    # из-за левого столбца дней недели).
+    assert window.kkm_view.table.item(
+        4, _block_first_column(2) + COL_AMOUNT
+    ).text() == "40,00"
     assert window.summary_view.value_text("month_kkm_total") == "40,00"
     assert window.summary_view.value_text("month_sale_invoiced") == "0,00"
     kkm_row = next(i for i in range(report.table.rowCount())

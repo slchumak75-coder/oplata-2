@@ -6,6 +6,9 @@
 * столбцы — **недели по семь дней, сверху вниз Пн→Вс** (как в
   календаре): первый столбец начинается с понедельника месяца,
   дни чужого месяца в нём пустые;
+* **слева — столбец дней недели** (Пн…Вс, v0.89.26, запрос
+  «в отчетах ККМ слева дни недели»): подпись строки-группы дня
+  в первом столбце таблицы;
 * на одну дату приходится несколько строк: в базе **МИР** — две
   «Отчет ККМ» и одна «Возврат покупателя» (порядок именно такой),
   в базе **КОРЕЛИЧИ** — одна «Отчет ККМ» и одна «Возврат покупателя»
@@ -62,6 +65,10 @@ MIN_ROW_HEIGHT = 24
 # 80, оказалось слишком много). Таблица **не растягивается** на всю
 # ширину экрана: справа остаётся свободное место.
 SEPARATOR_WIDTH = 16
+# v0.89.26: левый столбец дней недели (Пн…Вс) — фиксированная ширина
+# у МИР; у КОРЕЛИЧИ ширина по содержимому (resizeColumnsToContents).
+WEEKDAY_WIDTH = 44
+WEEKDAY_TITLES = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 # v0.47.0: «Сумма» **вдвое у́же, чем была**: берём её ширину из v0.45.0
 # (доля ряда, делённая на 1,5 — при окне 1920 это 236 точек) и делим
 # пополам — получается доля, делённая на три (при 1920 — 118 точек).
@@ -83,15 +90,22 @@ BLOCK_FRAME = styles.BORDER
 
 
 def _block_first_column(block: int) -> int:
-    """Первая колонка вертикального ряда ``block``."""
+    """Первая колонка вертикального ряда ``block``.
 
-    return block * (COLUMNS_PER_BLOCK + 1)
+    v0.89.26: колонка0 отдана дням недели (Пн…Вс), поэтому все
+    ряды сдвинуты вправо на единицу.
+    """
+
+    return 1 + block * (COLUMNS_PER_BLOCK + 1)
 
 
 def _is_amount_column(column: int) -> bool:
     """Колонка «Сумма» одного из недельных столбцов (v0.89.24)."""
 
-    return column % (COLUMNS_PER_BLOCK + 1) == COL_AMOUNT
+    return (
+        column > 0
+        and (column - 1) % (COLUMNS_PER_BLOCK + 1) == COL_AMOUNT
+    )
 # v0.42.0: данные ячейки — «дата|номер строки»; по ним обработчик
 # находит запись, которую надо сохранить.
 META_ROLE = Qt.ItemDataRole.UserRole
@@ -112,9 +126,11 @@ class _AmountDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):  # Qt API: имя задано Qt
         super().paint(painter, option, index)
         column = index.column()
-        if column % (COLUMNS_PER_BLOCK + 1) == COLUMNS_PER_BLOCK:
+        if column == 0:
+            return  # столбец дней недели — без рамки ряда
+        if (column - 1) % (COLUMNS_PER_BLOCK + 1) == COLUMNS_PER_BLOCK:
             return
-        block = column // (COLUMNS_PER_BLOCK + 1)
+        block = (column - 1) // (COLUMNS_PER_BLOCK + 1)
         first = _block_first_column(block)
         rows = index.model().rowCount()
         pen = QPen(QColor(BLOCK_FRAME))
@@ -184,19 +200,28 @@ class KkmView(QWidget):
 
     def _setup_columns(self, blocks: int) -> None:
         self._blocks = blocks
-        count = blocks * COLUMNS_PER_BLOCK + blocks - 1
+        # v0.89.26: +1 — левый столбец дней недели (Пн…Вс).
+        count = 1 + blocks * COLUMNS_PER_BLOCK + blocks - 1
         self.table.setColumnCount(count)
-        self.table.setHorizontalHeaderLabels([
-            HEADERS[column % (COLUMNS_PER_BLOCK + 1)]
-            if column % (COLUMNS_PER_BLOCK + 1) != COLUMNS_PER_BLOCK else ""
-            for column in range(count)
-        ])
+        labels = [""]
+        for column in range(1, count):
+            shifted = (column - 1) % (COLUMNS_PER_BLOCK + 1)
+            labels.append(
+                HEADERS[shifted] if shifted != COLUMNS_PER_BLOCK else ""
+            )
+        self.table.setHorizontalHeaderLabels(labels)
         header = self.table.horizontalHeader()
         header.setMinimumSectionSize(1)
+        mir = self.store.base_key == "mir"
         for column in range(count):
-            mode = (QHeaderView.ResizeMode.Fixed if self.store.base_key == "mir"
-                    or column % (COLUMNS_PER_BLOCK + 1) in (COL_AMOUNT, COLUMNS_PER_BLOCK)
-                    else QHeaderView.ResizeMode.ResizeToContents)
+            if column == 0:
+                mode = (QHeaderView.ResizeMode.Fixed if mir
+                        else QHeaderView.ResizeMode.ResizeToContents)
+            else:
+                shifted = (column - 1) % (COLUMNS_PER_BLOCK + 1)
+                mode = (QHeaderView.ResizeMode.Fixed if mir
+                        or shifted in (COL_AMOUNT, COLUMNS_PER_BLOCK)
+                        else QHeaderView.ResizeMode.ResizeToContents)
             header.setSectionResizeMode(column, mode)
 
     # ------------------------------------------------------------------- UI
@@ -309,6 +334,19 @@ class KkmView(QWidget):
         try:
             self.table.setRowCount(rows)
             self.table.clearContents()
+            # v0.89.26: слева — столбец дней недели. Заполняется один
+            # раз до цикла по блокам: иначе пустые слоты последней
+            # недели затирают подписи, поставленные более ранними
+            # блоками. Подпись — в первой строке группы дня, фон
+            # колонки по умолчанию (столбец один на все ряды-недели).
+            for day_index in range(rows // len(kinds)):
+                for slot in range(len(kinds)):
+                    row = day_index * len(kinds) + slot
+                    self._put(
+                        row, 0,
+                        WEEKDAY_TITLES[day_index] if slot == 0 else "",
+                        align=Qt.AlignmentFlag.AlignCenter,
+                    )
             for block_index, block in enumerate(blocks):
                 first = _block_first_column(block_index)
                 for day_index, day in enumerate(block):
@@ -355,7 +393,7 @@ class KkmView(QWidget):
             # v0.45.0: поля между рядами **не закрашиваются** — это
             # пустые колонки без данных и без ввода; ряды разделяет
             # обводка, которую рисует делегат.
-            for column in (block * (COLUMNS_PER_BLOCK + 1) + COLUMNS_PER_BLOCK
+            for column in (_block_first_column(block) + COLUMNS_PER_BLOCK
                            for block in range(self._blocks - 1)):
                 for row in range(rows):
                     self._put(row, column, "")
@@ -378,7 +416,10 @@ class KkmView(QWidget):
             return
         if self.store.base_key == "mir":
             gap = 4
-            usable = max(0, viewport - gap * (self._blocks - 1) - 2)
+            self.table.setColumnWidth(0, WEEKDAY_WIDTH)
+            usable = max(
+                0, viewport - gap * (self._blocks - 1) - WEEKDAY_WIDTH - 2
+            )
             for block in range(self._blocks):
                 width = usable // self._blocks + (1 if block < usable % self._blocks else 0)
                 date_width = max(8, int(width * 0.29))
@@ -399,7 +440,7 @@ class KkmView(QWidget):
             self._vscroll_seen = scrollbar_seen
             self._fit_columns()
             return
-        fixed = 0
+        fixed = self.table.columnWidth(0)  # столбец дней недели
         for block in range(self._blocks):
             first = _block_first_column(block)
             fixed += self.table.columnWidth(first + COL_DATE)

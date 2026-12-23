@@ -6367,11 +6367,17 @@ def test_kkm_table_shows_month_with_repeating_days(qt_app, store):
     table = view.table
 
     assert date(2026, 11, 1).weekday() == 6  # воскресенье
-    assert table.columnCount() == 23  # шесть недель × 3 колонки + 5 полей
+    # v0.89.26: +1 — левый столбец дней недели.
+    assert table.columnCount() == 24  # 1 + шесть недель × 3 + 5 полей
+    assert table.horizontalHeaderItem(0).text() == ""
     for block in range(6):
         first = _block_first_column(block)
         assert [table.horizontalHeaderItem(first + shift).text()
                 for shift in range(COLUMNS_PER_BLOCK)] == list(HEADERS)
+    # Левый столбец: подпись в первой строке группы дня (Пн→Вс).
+    kinds_mir = len(KKM_DAY_KINDS["mir"])
+    assert [table.item(day_index * kinds_mir, 0).text()
+            for day_index in range(7)] == ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
     # Первый столбец: Пн–Сб пустые, воскресенье 01.11 — в слоте Пн..Вс=6.
     first = _block_first_column(0)
     assert table.item(0, first + COL_DATE).text() == ""
@@ -6392,7 +6398,7 @@ def test_kkm_table_shows_month_with_repeating_days(qt_app, store):
     view.set_month(date(2026, 12, 1))
     qt_app.processEvents()
     assert date(2026, 12, 1).weekday() == 1  # вторник
-    assert table.columnCount() == 19  # пять недель × 3 + 4 поля
+    assert table.columnCount() == 20  # 1 + пять недель × 3 + 4 поля
     fifth = _block_first_column(4)
     # 28.12 — понедельник (слот 0), 31.12 — четверг (слот 3).
     assert table.item(0, fifth + COL_DATE).text() == "28.12.2026"
@@ -6423,7 +6429,7 @@ def test_kkm_month_totals_count_reports_returns_and_diff(qt_app, store):
     from datetime import date
 
     from oplata.app import MainWindow
-    from oplata.views.kkm_view import COL_AMOUNT
+    from oplata.views.kkm_view import COL_AMOUNT, _block_first_column
 
     window = MainWindow(store)
     window.show()
@@ -6432,8 +6438,11 @@ def test_kkm_month_totals_count_reports_returns_and_diff(qt_app, store):
     view.set_month(date(2026, 11, 1))
     qt_app.processEvents()
     table = view.table
+    # v0.89.26: слева столбец дней недели — «Сумма» первого ряда
+    # в колонке _block_first_column(0) + COL_AMOUNT.
+    first_amount = _block_first_column(0) + COL_AMOUNT
 
-    def enter(row: int, text: str, column: int = COL_AMOUNT) -> None:
+    def enter(row: int, text: str, column: int = first_amount) -> None:
         table.item(row, column).setText(text)
         qt_app.processEvents()
 
@@ -6442,11 +6451,11 @@ def test_kkm_month_totals_count_reports_returns_and_diff(qt_app, store):
     enter(24, "1 000")    # 01.11, первый «Отчет ККМ»
     enter(25, "500")      # 01.11, второй «Отчет ККМ»
     enter(26, "300")      # 01.11, «Возврат покупателя»
-    # 02.11 живёт во втором столбце — его «Сумма» в колонке 4+2.
-    enter(2, "100", 4 + COL_AMOUNT)  # 02.11, возврат
+    # 02.11 живёт во втором столбце — его «Сумма» в колонке first+2.
+    enter(2, "100", _block_first_column(1) + COL_AMOUNT)  # 02.11, возврат
 
     # В ячейке стоит отформатированная сумма, в файле — запись.
-    assert table.item(24, COL_AMOUNT).text() == "1 000,00"
+    assert table.item(24, first_amount).text() == "1 000,00"
     assert view.reports_label.text() == "Отчеты ККМ: 1 500,00 руб."
     assert view.returns_label.text() == "Возвраты: 400,00 руб."
     assert view.total_label.text() == "Итого по Отчетам ККМ: 1 100,00 руб."
@@ -6456,7 +6465,7 @@ def test_kkm_month_totals_count_reports_returns_and_diff(qt_app, store):
 
     # Пустая ячейка удаляет запись и пересчитывает итог.
     enter(24, "")
-    assert table.item(24, COL_AMOUNT).text() == ""
+    assert table.item(24, first_amount).text() == ""
     assert view.reports_label.text() == "Отчеты ККМ: 500,00 руб."
     assert view.total_label.text() == "Итого по Отчетам ККМ: 100,00 руб."
     assert len(store.data.kkm_reports) == 3
@@ -6469,15 +6478,16 @@ def test_kkm_month_totals_count_reports_returns_and_diff(qt_app, store):
     # v0.89.24: столбцы-недели по семь строк на день (Пн→Вс).
     assert view.table.rowCount() == 7 * 4
     # Сумма, введённая в четвёртом столбце, попадает в свои даты:
-    # нулевой слот четвёртой недели — понедельник 21.12 (колонка 14 —
-    # «Сумма» этого столбца).
-    view.table.item(0, 14).setText("250")
+    # нулевой слот четвёртой недели — понедельник 21.12 (колонка
+    # «Сумма» этого столбца; v0.89.26 — со сдвигом из-за дней недели).
+    from oplata.views.kkm_view import _block_first_column as _bfc
+    view.table.item(0, _bfc(3) + COL_AMOUNT).setText("250")
     qt_app.processEvents()
     assert ("2026-12-21", 0, "report", "250.00") in {
         (r.date, r.slot, r.kind, r.amount) for r in store.data.kkm_reports
     }
     assert view.reports_label.text() == "Отчеты ККМ: 250,00 руб."
-    view.table.item(0, 14).setText("")
+    view.table.item(0, _bfc(3) + COL_AMOUNT).setText("")
     qt_app.processEvents()
     view._prev_month()
     qt_app.processEvents()
@@ -6567,7 +6577,11 @@ def test_kkm_table_zebra_paints_whole_day_one_color(qt_app, store):
     qt_app.processEvents()
     table = view.table
 
-    def day_color(row: int, first: int = 0) -> str:
+    def day_color(row: int, first: int | None = None) -> str:
+        # v0.89.26: колонка0 — дни недели (без фона); зебру снимаем
+        # со столбца «Дата» первого ряда.
+        if first is None:
+            first = _block_first_column(0)
         return table.item(row, first).background().color().name()
 
     # Недельная раскладка: 01.02 (воскресенье) — слот 6 первого
@@ -6838,10 +6852,11 @@ def test_kkm_table_blocks_have_their_own_frame(qt_app, store):
     def color(x: int) -> str:
         return image.pixelColor(x, y).name()
 
-    # Левая граница первого столбца и правая граница каждого столбца —
-    # рамка; столбцов столько, сколько недель в месяце.
+    # Левая граница первого столбца (она сразу за столбцом дней
+    # недели) и правая граница каждого столбца — рамка; столбцов
+    # столько, сколько недель в месяце.
     blocks = window.kkm_view._blocks
-    assert color(0) == border
+    assert color(widths[0] + 1) == border
     right_edges = [
         sum(widths[: _block_first_column(block) + COLUMNS_PER_BLOCK]) - 2
         for block in range(blocks)
@@ -6956,8 +6971,9 @@ def test_kkm_amount_column_is_half_of_v045_width(qt_app, store):
     qt_app.processEvents()
     table = view.table
 
-    # Ноябрь 2026: шесть недель (01.11 — воскресенье).
-    assert table.columnCount() == 23
+    # Ноябрь 2026: шесть недель (01.11 — воскресенье) + столбец
+    # дней недели (v0.89.26).
+    assert table.columnCount() == 24
     for block in range(6):
         assert table.columnWidth(_block_first_column(block) + COL_AMOUNT) > 0
     # Горизонтальной прокрутки нет.
@@ -12785,3 +12801,52 @@ def test_routing_panel_missing_card_does_not_select_another(qt_app, store, monke
     assert view.save_routing_rules()
     assert store.data.routing_rules[0].counterparty_id == "missing"
     view.close()
+
+
+def test_kkm_weekday_column_lists_days_on_the_left(qt_app, store):
+    """v0.89.26: слева от недельных столбцов — столбец дней недели.
+
+    Запрос владельца: «в отчетах ККМ слева дни недели». Подпись стоит
+    в первой строке группы дня (Пн…Вс), столбец не редактируется и
+    не входит в обводку рядов.
+    """
+    from datetime import date
+
+    from oplata.app import IDX_KKM, MainWindow
+    from oplata.models import KKM_DAY_KINDS
+
+    window = MainWindow(store)
+    window.resize(1600, 900)
+    window.show()
+    window.show_page(IDX_KKM)
+    qt_app.processEvents()
+    view = window.kkm_view
+    view.set_month(date(2026, 11, 1))
+    qt_app.processEvents()
+    table = view.table
+    kinds = len(KKM_DAY_KINDS["mir"])
+
+    # Заголовок пустой, ширина колонки задана, тексты Пн→Вс по
+    # группам строк (одна подпись на день, в первой строке группы).
+    assert table.horizontalHeaderItem(0).text() == ""
+    assert table.columnWidth(0) > 0
+    labels = [
+        table.item(day_index * kinds, 0).text() for day_index in range(7)
+    ]
+    assert labels == ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+    # Подписи не редактируются: флаги без ItemIsEditable.
+    item = table.item(0, 0)
+    assert item is not None
+    from PySide6.QtCore import Qt as _Qt
+    assert not (item.flags() & _Qt.ItemFlag.ItemIsEditable)
+    # Вторая строка группы дня пустая (подпись только сверху).
+    assert table.item(1, 0) is not None
+    assert table.item(1, 0).text() == ""
+    # Месяц с другой сеткой недель — столбец по-прежнему Пн→Вс.
+    view.set_month(date(2026, 12, 1))
+    qt_app.processEvents()
+    labels = [
+        table.item(day_index * kinds, 0).text() for day_index in range(7)
+    ]
+    assert labels == ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+    window.close()
