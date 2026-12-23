@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
 from . import (
     __app_name__,
     __version__,
+    calc,
     column_widths,
     local_settings,
     styles,
@@ -180,6 +181,10 @@ class MainWindow(QMainWindow):
     def __init__(self, store: DataStore, access: Access | None = None) -> None:
         super().__init__()
         self.store = store
+        # v0.89.25: записанные сроки, попавшие на выходные по
+        # календарю, переносим вперёд при каждом открытии базы —
+        # календарь могли сохранить до обновления (ADR-136).
+        self._recompute_due_dates_now()
         # v0.18.0: права выбранного на этом компьютере пользователя.
         self.access = access or Access()
         # «Конфигурация» открывается по паролю: флаг живёт, пока
@@ -383,6 +388,10 @@ class MainWindow(QMainWindow):
                 btn.setVisible(False)
             else:
                 layout.addWidget(btn)
+                # v0.89.25: «Отчет» — на верхнюю плашку, справа от
+                # вкладки «Отчеты ККМ» (просьба пользователя).
+                if index == IDX_KKM:
+                    layout.addWidget(self.summary_view.report_button)
 
         # v0.17.0: переключатель базы — на свободном поле справа от
         # вкладок. Шрифт вдвое крупнее, чем у вкладок («Конфигурация»);
@@ -508,6 +517,7 @@ class MainWindow(QMainWindow):
             self.registry_button,
             self.base_menu_button,
             self.update_button,
+            self.summary_view.report_button,
         ):
             btn.setStyleSheet(base_tools_style)
         self.base_button.setStyleSheet(
@@ -553,6 +563,12 @@ class MainWindow(QMainWindow):
         if report is not None and report.isVisible():
             report.close()
 
+    def _recompute_due_dates_now(self) -> None:
+        """Перенести записанные сроки с выходных и сохранить базу (ADR-136)."""
+
+        if calc.recompute_due_dates(self.store.data):
+            self.store.save()
+
     def toggle_base(self) -> None:
         """Переключить базу: МИР <-> КОРЕЛИЧИ (v0.17.0)."""
         calendar_draft = self.data_view.has_unsaved_changes
@@ -587,6 +603,7 @@ class MainWindow(QMainWindow):
         self.base_button.setText(BASE_TITLES[self.store.base_key])
         self._apply_base_style()
         self.data_view._load_routing_rules()
+        self._recompute_due_dates_now()
         self.refresh_all_views()
 
     # ------------------------------------------- кнопки шапки (v0.40.0)
@@ -2072,6 +2089,7 @@ class MainWindow(QMainWindow):
             self.base_button.setText(BASE_TITLES[self.store.base_key])
             self._apply_base_style()
             self.data_view._load_routing_rules()
+            self._recompute_due_dates_now()
             self.refresh_all_views()
         # Реестр меняет только разрешённые вкладки и только при праве ввода.
         self.statement_button.setVisible(self.access.can_edit)

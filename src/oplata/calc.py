@@ -411,6 +411,27 @@ def funds_week_totals(data: AppData, on_date: date) -> tuple[Decimal, Decimal]:
     return income, payments
 
 
+def funds_month_totals(data: AppData, on_date: date) -> tuple[Decimal, Decimal]:
+    """Поступления и оплаты за полный календарный месяц выбранной даты.
+
+    С 1-го по последнее число месяца включительно — как недельные
+    итоги (``funds_week_totals``): будущие дни месяца тоже
+    учитываются, как в недельных таблицах. Недатированные записи
+    не относятся к конкретному месяцу.
+    """
+    first = on_date.replace(day=1)
+    last = (first + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    income = payments = ZERO
+    for day, amount, is_income, _ in _funds_records(data):
+        if day is None or not first <= day <= last:
+            continue
+        if is_income:
+            income += amount
+        else:
+            payments += amount
+    return income, payments
+
+
 def funds_movement(data: AppData, on_date: date, days: int = 1) -> FundsMovement:
     """Журнал движения средств за последние ``days`` дней (v0.22.1).
 

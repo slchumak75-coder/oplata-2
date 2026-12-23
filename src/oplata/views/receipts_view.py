@@ -407,8 +407,13 @@ class AmountPopup(QFrame):
         hint: str = "",
         values: dict[str, Decimal] | None = None,
         total_caption: str = "Итого по покупателям:",
+        read_only: bool = False,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Popup)
+        # v0.89.25: просмотр без права ввода — поля только для чтения,
+        # сохранение отключено (просьба: окно списка без галочки
+        # «Ввод данных» должно открываться).
+        self._read_only = read_only
         self.setObjectName("Popup")
         self.setStyleSheet(
             "QFrame#Popup{background:#fffdf8;border:1px solid #e0ceb4;"
@@ -501,6 +506,8 @@ class AmountPopup(QFrame):
         edit = make_amount_edit(_money_text(value or ZERO))
         edit.setPlaceholderText("0,00")
         edit.setFixedWidth(170)
+        if self._read_only:
+            edit.setReadOnly(True)
         edit.returnPressed.connect(self._save)
         # Итог пересчитывается на каждый ввод, а не только по «Сохранить».
         edit.textChanged.connect(lambda *_: self._update_total())
@@ -579,6 +586,8 @@ class AmountPopup(QFrame):
     def _commit(self) -> bool:
         """Записать введённое. ``False`` — остаться в окне (ошибка ввода)."""
 
+        if self._read_only:
+            return True  # просмотр: закрываем без сохранения
         try:
             values = self.collected()
         except ValueError as error:
@@ -1990,13 +1999,12 @@ class MoneyBlock(QFrame):
 
         key = self.row_keys[row]
         day = self.day_for_column(column)
-        # v0.52.0: без права ввода окно со списком контрагентов и
-        # полями сумм не открываем — иначе суммы сохранялись и у
-        # пользователя «только просмотр» (замечание пользователя).
+        # v0.89.25: окно со списком контрагентов открывается и без
+        # права ввода — на просмотр (просьба: «не раскрывается окно
+        # поставщиков и покупателей»). Поля сумм в этом режиме только
+        # для чтения, ничего не сохраняется (AmountPopup read_only).
         # Журналы строк (касса, карты, свои виды) открываются: они
         # только показывают операции.
-        if self.read_only and key in POPUP_ROWS:
-            return
         if key in POPUP_ROWS:
             self.on_open_popup(key, self.table, row, day)
             return
@@ -2615,10 +2623,9 @@ class ReceiptsView(QWidget):
 
         # v0.20.0: блок определяем по строке — «прочие» бывают в обоих.
         block = self.incoming if row_key in self.incoming.row_keys else self.outgoing
-        # v0.52.0: без права ввода окно ввода сумм не открываем ниоткуда
-        # (клик по строке, отложенный журнал своего вида, клавиатура).
-        if block.read_only and row_key in POPUP_ROWS:
-            return None
+        # v0.89.25: без права ввода окно открывается на просмотр:
+        # поля сумм только для чтения, сохранение отключено.
+        read_only = block.read_only
         table = block.table
         if row is None:
             row = block.row_keys.index(row_key) if row_key in block.row_keys else 0
@@ -2654,6 +2661,8 @@ class ReceiptsView(QWidget):
                 "Добавьте поставщика через кнопку «Карточка поставщика»."
             )
             hint = "Сумма появится в колонке «Оплата» поставщика за дату."
+        if read_only:
+            hint = "Только просмотр — право ввода данных отключено. " + hint
 
         if not people:
             QMessageBox.information(self, empty_title, empty_text)
@@ -2677,6 +2686,7 @@ class ReceiptsView(QWidget):
             "Итого по покупателям:"
             if row_key == CUSTOMERS_ROW
             else "Итого по поставщикам:",
+            read_only=read_only,
         )
         # Прежнее окно больше не нужно: скрываем и удаляем его, чтобы на
         # каждый клик по строке не копились виджеты.

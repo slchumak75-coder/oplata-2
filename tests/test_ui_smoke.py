@@ -2138,8 +2138,9 @@ def test_summary_panel_shows_three_blocks_line_by_line(qt_app, store):
     # Блок поставщиков: всего, на неделе, просроченный платёж
     # (v0.16.0) + четыре недели оплаты (v0.22.1: без «на сегодня»).
     # v0.44.0: в блоке «Месяц» три строки (ККМ за вычетом возвратов,
-    # реализация и общий итог).
-    assert len(view._values) == len(view._captions) == 6 + 7 + 1 + 3
+    # реализация и общий итог). v0.89.25: в «Средствах» две новые
+    # строки — поступление и оплаты за месяц (было 6, стало 8).
+    assert len(view._values) == len(view._captions) == 8 + 7 + 1 + 3
     # Блок «Задолженность покупателей» пока пуст (покупателей нет).
     assert view.value_text("cust_total") == "0,00"
     window.close()
@@ -5455,14 +5456,15 @@ def test_vat_rate_kept_on_duplicate(qt_app, store, monkeypatch):
     window.close()
 
 
-def test_summary_bottom_has_only_the_report_button(qt_app, store):
-    """v0.85.0: внизу плашки «Сводка» — одна кнопка «Отчет».
+def test_report_button_moves_to_header_next_to_kkm_tab(qt_app, store):
+    """Кнопка «Отчет» — в шапке, справа от вкладки «Отчеты ККМ».
 
-    Просьба пользователя: «Кнопки справа внизу убрать (Сводки и
-    журнал). Справа внизу сделать кнопку "Отчет"». Сводки и журнал
-    теперь открываются заголовками-кнопками: «Поступление», «Оплата» и
-    «Сводка».
+    Просьба пользователя (v0.89.25): «Кнопку Отчет справа внизу убрать,
+    а Отчет перенести на верхнюю плашку справа от Отчеты ККМ». Внизу
+    плашки «Сводка» кнопки больше нет; атрибут summary_view.
+    report_button сохранён — на него ссылается много тестов.
     """
+    from oplata.access import IDX_KKM
     from oplata.app import MainWindow
 
     window = MainWindow(store)
@@ -5470,18 +5472,25 @@ def test_summary_bottom_has_only_the_report_button(qt_app, store):
     qt_app.processEvents()
     summary = window.summary_view
 
-    # Старых кнопок больше нет.
+    # Старых нижних кнопок больше нет.
     for gone in (
         "incoming_summary_button",
         "payments_summary_button",
         "movement_button",
     ):
         assert not hasattr(summary, gone), f"кнопка {gone} должна была уйти"
-    # Внизу плашки — «Отчет», под плашкой и в одной колонке с ней.
-    assert summary.report_button.text() == "Отчет"
-    assert summary.report_button.isVisible()
-    assert summary.report_button.pos().y() > summary.panel.pos().y()
-    # Переключатель архивных остался в шапке, над плашкой.
+    button = summary.report_button
+    assert button.text() == "Отчет"
+    assert button.isVisible()
+    # Кнопка живёт в шапке и стоит сразу после вкладки «Отчеты ККМ».
+    nav = window._header_navigation
+    assert button.parentWidget() is nav
+    layout = nav.layout()
+    kkm = window.nav_buttons[IDX_KKM]
+    assert layout.indexOf(button) == layout.indexOf(kkm) + 1
+    # Под плашкой «Сводка» кнопки нет.
+    assert button.pos().y() < summary.panel.pos().y()
+    # Переключатель архивных остался в шапке плашки.
     assert summary.show_archived.pos().y() < summary.panel.pos().y()
     window.close()
 
@@ -7242,12 +7251,22 @@ def test_amount_input_is_closed_without_edit_rights(qt_app, store):
         view = window.receipts_view
         block = view.incoming
         assert block.read_only is True
-        # Окно ввода сумм по строке «Покупатели» не открывается.
+        # v0.89.25: окно по строке «Покупатели» открывается на
+        # просмотр (просьба: «не раскрывается окно поставщиков и
+        # покупателей»), но поля сумм только для чтения.
         block._on_cell_clicked(  # noqa: SLF001 - вызываем обработчик
             block.row_keys.index(CUSTOMERS_ROW), 0
         )
         qt_app.processEvents()
-        assert view._popup is None  # noqa: SLF001 - окно справа от строки
+        assert view._popup is not None  # noqa: SLF001 - окно справа от строки
+        assert type(view._popup).__name__ == "AmountPopup"  # noqa: SLF001
+        assert view._popup.edits  # noqa: SLF001
+        assert all(
+            edit.isReadOnly() for edit in view._popup.edits.values()  # noqa: SLF001
+        )
+        view._popup._closing = True  # noqa: SLF001 - закрыть без сохранения
+        view._popup.hide()  # noqa: SLF001
+        qt_app.processEvents()
         # Журнал строки (касса) — окно только для просмотра, он доступен.
         block._on_cell_clicked(0, 0)  # noqa: SLF001 - вызываем обработчик
         qt_app.processEvents()
@@ -12533,6 +12552,10 @@ def test_summary_week_and_single_line_debt_labels(qt_app, store):
     qt_app.processEvents()
     assert view.value_text('income_week') == '30,00'
     assert view.value_text('payments_week') == '30,00'
+    # За месяц (весь ноябрь, включая будущие дни): поступления —
+    # касса 10+20 и поступление прочее 50; оплаты — прочие30.
+    assert view.value_text('income_month') == '80,00'
+    assert view.value_text('payments_month') == '30,00'
     assert view.value_text('income') == '0,00'
     assert view._captions['funds'].styleSheet() == view._captions['balance'].styleSheet()
     assert view._values['funds'].styleSheet() == view._values['balance'].styleSheet()
@@ -12592,6 +12615,77 @@ def test_read_only_replaces_previous_journal(qt_app, store, pages, kind):
     assert not first.isVisible()
     assert second.isVisible() and not second.isMinimized()
     assert window._journal_dialogs == [second]
+    window.close()
+
+
+def test_startup_recomputes_saved_due_date_from_calendar(qt_app, store):
+    """Старт программы переносит записанный срок с выходного вперёд.
+
+    Жалоба: календарь с отметкой «1 января — выходной» сохраняли до
+    обновления, поэтому пересчёт при сохранении не срабатывал — оплата
+    ОМА осталась на 01.01.2027. При запуске (и при смене базы) срок
+    должен стать 04.01.2027 и сохраниться в файл.
+    """
+    from datetime import date
+
+    from oplata.app import MainWindow
+    from oplata.models import Counterparty, Operation
+    from oplata.storage import DataStore
+
+    supplier = Counterparty(name="ООО «ОМА»", deferment_days=30)
+    store.data.suppliers.append(supplier)
+    store.data.day_overrides["2027-01-01"] = "off"
+    store.data.operations.append(
+        Operation(kind="Приход", counterparty_id=supplier.id,
+                  date="2026-12-02", amount="1018.80",
+                  due_date="2027-01-01")
+    )
+    window = MainWindow(store)
+    window.autosave_on_exit = False
+    window.show()
+    op = store.data.operations[-1]
+    assert op.due_date == "2027-01-04"
+    assert DataStore(store.path).data.operations[-1].due_date == "2027-01-04"
+    window.close()
+
+
+def test_read_only_opens_counterparty_list_view_only(qt_app, store):
+    """Без галочки «Ввод данных» окно списка контрагентов открывается.
+
+    Жалоба: «когда не стоит галочка внесение данных … не раскрывается
+    окно поставщиков и покупателей». Окно открывается для просмотра:
+    поля сумм только для чтения, клик вне окна ничего не сохраняет.
+    """
+    from decimal import Decimal
+
+    from oplata.access import Access, User
+    from oplata.app import MainWindow
+    from oplata.models import Counterparty, INCOMING
+    from oplata.views.receipts_view import SUPPLIERS_ROW
+
+    store.data.suppliers = [
+        Counterparty(name="ООО «ОМА»"),
+        Counterparty(name="ООО «Б»"),
+    ]
+    window = MainWindow(
+        store, Access(User(id="viewer", name="Т",
+                           pages=[0, 1, 2, 3, 4], can_edit=False))
+    )
+    window.autosave_on_exit = False
+    window.show()
+    qt_app.processEvents()
+    view = window.receipts_view
+    popup = view.open_popup(SUPPLIERS_ROW)
+    assert popup is not None and popup.isVisible()
+    assert popup.edits, "в окне должен быть список поставщиков"
+    assert all(edit.isReadOnly() for edit in popup.edits.values())
+    # Даже программная правка не сохраняется: клик вне окна — без записи.
+    first_key = next(iter(popup.edits))
+    popup.edits[first_key].setText("999,99")
+    popup._save()
+    qt_app.processEvents()
+    assert not popup.isVisible()
+    assert not store.data.cash_receipts and not store.data.other_payments
     window.close()
 
 

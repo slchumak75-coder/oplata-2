@@ -212,6 +212,8 @@ class SummaryView(QWidget):
                 ("payments", "Оплаты за день"),
                 ("income_week", "Поступление за неделю"),
                 ("payments_week", "Оплаты за неделю"),
+                ("income_month", "Поступление за месяц"),
+                ("payments_month", "Оплаты за месяц"),
                 ("balance", "Итого остаток"),
             ],
         )
@@ -263,12 +265,12 @@ class SummaryView(QWidget):
         )
         root.addWidget(self.panel)
 
-        # --- v0.85.0: три прежние кнопки («Сводка поступлений»,
-        # «Сводка оплат», «Журнал движения средств») убраны — их работу
-        # делают заголовки-кнопки блоков и плашки. Внизу осталась одна
-        # кнопка — «Отчет» (просьба пользователя).
-        buttons = QHBoxLayout()
-        buttons.setContentsMargins(0, 2, 0, 0)
+        # --- v0.89.25: кнопка «Отчет» переехала из низа плашки в
+        # шапку — сразу справа от вкладки «Отчеты ККМ» (просьба
+        # пользователя: «Кнопку Отчет справа внизу убрать, а Отчет
+        # перенести на верхнюю плашку справа от Отчеты ККМ»). Кнопку
+        # создаём здесь (атрибут нужен тестам и подключению), а в
+        # шапку её добавляет app._build_header.
         self.report_button = QPushButton("Отчет")
         self.report_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.report_button.setToolTip(
@@ -276,8 +278,6 @@ class SummaryView(QWidget):
             "по кварталам"
         )
         self.report_button.clicked.connect(self._open_report)
-        buttons.addWidget(self.report_button)
-        root.addLayout(buttons)
 
         root.addStretch(1)
 
@@ -487,6 +487,7 @@ class SummaryView(QWidget):
         # на начало дня + поступления дня − оплаты дня.
         funds = calc.funds_totals(data, on_date)
         week_income, week_payments = calc.funds_week_totals(data, on_date)
+        month_income, month_payments = calc.funds_month_totals(data, on_date)
         debt = calc.debt_totals(data, on_date, include_archived)
         plan = calc.weekly_payment_plan(
             data, on_date, PLAN_WEEKS, include_archived
@@ -500,6 +501,8 @@ class SummaryView(QWidget):
         self._set_value("payments", funds.payments)
         self._set_value("income_week", week_income)
         self._set_value("payments_week", week_payments)
+        self._set_value("income_month", month_income)
+        self._set_value("payments_month", month_payments)
         self._set_value("balance", funds.balance)
         # v0.26.5: «Всего задолженность» берётся как в таблице
         # поставщиков — строка «Всего», столбец «Итого» (остаток долга
