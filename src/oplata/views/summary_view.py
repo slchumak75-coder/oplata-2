@@ -118,7 +118,12 @@ class SummaryView(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(10)
+        # v0.89.26: плотнее, чем было (10): две строки «за квартал»
+        # иначе растягивают плашку выше окна — на вкладке
+        # «Поступление и оплата» появляется полоса прокрутки
+        # (test_receipts_page_fits_into_the_window). Хватило5:
+        # плашка на 8 точек ниже вьюпорта при1920×900.
+        root.setSpacing(5)
 
         # --- шапка в две строки (v0.22.1): панель узкая, поэтому
         # дата стоит отдельной строкой, а переключатели — под ней ---
@@ -214,8 +219,15 @@ class SummaryView(QWidget):
                 ("payments_week", "Оплаты за неделю"),
                 ("income_month", "Поступление за месяц"),
                 ("payments_month", "Оплаты за месяц"),
+                ("income_quarter", "Поступление за квартал"),
+                ("payments_quarter", "Оплаты за квартал"),
                 ("balance", "Итого остаток"),
             ],
+            # Длинные подписи «за квартал» не должны расширять плашку
+            # и сжимать вкладку «Поступление и оплата» (иначе у той
+            # появляется полоса прокрутки) — в одну строку, шрифт
+            # уменьшается при нехватке ширины.
+            nowrap=("income_quarter", "payments_quarter"),
         )
         self._separator(content)
 
@@ -316,7 +328,9 @@ class SummaryView(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(12)
         # v0.43.0: между строками теснее — плашка должна влезть целиком.
-        grid.setVerticalSpacing(1)
+        # v0.89.26: зазор0 — две строки «за квартал» иначе выталкивают
+        # плашку выше окна (полоса на вкладке «Поступление и оплата»).
+        grid.setVerticalSpacing(0)
         for row, (key, text) in enumerate(rows):
             # v0.43.0: «Итого за месяц» — как «Итого остаток»: жирным.
             bold = key in {"funds", "balance", "month_total"}
@@ -488,6 +502,9 @@ class SummaryView(QWidget):
         funds = calc.funds_totals(data, on_date)
         week_income, week_payments = calc.funds_week_totals(data, on_date)
         month_income, month_payments = calc.funds_month_totals(data, on_date)
+        quarter_income, quarter_payments = calc.funds_quarter_totals(
+            data, on_date
+        )
         debt = calc.debt_totals(data, on_date, include_archived)
         plan = calc.weekly_payment_plan(
             data, on_date, PLAN_WEEKS, include_archived
@@ -503,6 +520,8 @@ class SummaryView(QWidget):
         self._set_value("payments_week", week_payments)
         self._set_value("income_month", month_income)
         self._set_value("payments_month", month_payments)
+        self._set_value("income_quarter", quarter_income)
+        self._set_value("payments_quarter", quarter_payments)
         self._set_value("balance", funds.balance)
         # v0.26.5: «Всего задолженность» берётся как в таблице
         # поставщиков — строка «Всего», столбец «Итого» (остаток долга

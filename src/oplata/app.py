@@ -517,9 +517,11 @@ class MainWindow(QMainWindow):
             self.registry_button,
             self.base_menu_button,
             self.update_button,
-            self.summary_view.report_button,
         ):
             btn.setStyleSheet(base_tools_style)
+        # v0.89.26: «Отчет» в шапке — без обводки, как у вкладок
+        # (просьба пользователя: «убери обводку вокруг отчета»).
+        self.summary_view.report_button.setStyleSheet(nav_style)
         self.base_button.setStyleSheet(
             f"QPushButton{{background:{styles.HEADER_CHECKED_BG};"
             f"color:{header_bg};"

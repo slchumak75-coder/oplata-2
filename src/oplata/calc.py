@@ -421,6 +421,31 @@ def funds_month_totals(data: AppData, on_date: date) -> tuple[Decimal, Decimal]:
     """
     first = on_date.replace(day=1)
     last = (first + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    return _funds_between(data, first, last)
+
+
+def _funds_quarter_bounds(on_date: date) -> tuple[date, date]:
+    """Первый и последний день квартала, содержащего ``on_date``."""
+    first = date(on_date.year, ((on_date.month - 1) // 3) * 3 + 1, 1)
+    year, month = first.year, first.month + 3
+    if month > 12:
+        month -= 12
+        year += 1
+    return first, date(year, month, 1) - timedelta(days=1)
+
+
+def funds_quarter_totals(data: AppData, on_date: date) -> tuple[Decimal, Decimal]:
+    """Поступления и оплаты за полный календарный квартал даты.
+
+    С первого по последний день квартала включительно (01.01–31.03,
+    04.06–30.06 …) — как месячные и недельные итоги: будущие дни
+    квартала тоже учитываются (ADR-003: суммы без ведения учёта).
+    """
+    first, last = _funds_quarter_bounds(on_date)
+    return _funds_between(data, first, last)
+
+
+def _funds_between(data: AppData, first: date, last: date) -> tuple[Decimal, Decimal]:
     income = payments = ZERO
     for day, amount, is_income, _ in _funds_records(data):
         if day is None or not first <= day <= last:

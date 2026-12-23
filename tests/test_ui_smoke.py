@@ -2140,7 +2140,7 @@ def test_summary_panel_shows_three_blocks_line_by_line(qt_app, store):
     # v0.44.0: в блоке «Месяц» три строки (ККМ за вычетом возвратов,
     # реализация и общий итог). v0.89.25: в «Средствах» две новые
     # строки — поступление и оплаты за месяц (было 6, стало 8).
-    assert len(view._values) == len(view._captions) == 8 + 7 + 1 + 3
+    assert len(view._values) == len(view._captions) == 10 + 7 + 1 + 3
     # Блок «Задолженность покупателей» пока пуст (покупателей нет).
     assert view.value_text("cust_total") == "0,00"
     window.close()
@@ -5482,6 +5482,8 @@ def test_report_button_moves_to_header_next_to_kkm_tab(qt_app, store):
     button = summary.report_button
     assert button.text() == "Отчет"
     assert button.isVisible()
+    # Без обводки — стиль вкладок, а не кнопок действий с рамкой.
+    assert "border:none" in button.styleSheet()
     # Кнопка живёт в шапке и стоит сразу после вкладки «Отчеты ККМ».
     nav = window._header_navigation
     assert button.parentWidget() is nav
@@ -12543,7 +12545,10 @@ def test_summary_week_and_single_line_debt_labels(qt_app, store):
     from oplata.models import CashReceipt, OtherPayment, INCOMING, OUTGOING
     store.data.cash_receipts = [CashReceipt(date='2026-11-09', amount='10'), CashReceipt(date='2026-11-15', amount='20')]
     store.data.other_payments = [OtherPayment(date='2026-11-14', amount='30', direction=OUTGOING),
-                                 OtherPayment(date='2026-11-16', amount='50', direction=INCOMING)]
+                                 OtherPayment(date='2026-11-16', amount='50', direction=INCOMING),
+                                 # Декабрь — в квартал (01.10–31.12) входит,
+                                 # в ноябрьский месяц не попадает (v0.89.26).
+                                 OtherPayment(date='2026-12-20', amount='70', direction=OUTGOING)]
     window = MainWindow(store)
     window.resize(1366, 768)
     window.show()
@@ -12556,6 +12561,10 @@ def test_summary_week_and_single_line_debt_labels(qt_app, store):
     # касса 10+20 и поступление прочее 50; оплаты — прочие30.
     assert view.value_text('income_month') == '80,00'
     assert view.value_text('payments_month') == '30,00'
+    # За квартал (01.10–31.12, включая будущие дни): декабрьская
+    # оплата70 входит, ноябрьская — уже учтена в месяце.
+    assert view.value_text('income_quarter') == '80,00'
+    assert view.value_text('payments_quarter') == '100,00'
     assert view.value_text('income') == '0,00'
     assert view._captions['funds'].styleSheet() == view._captions['balance'].styleSheet()
     assert view._values['funds'].styleSheet() == view._values['balance'].styleSheet()
