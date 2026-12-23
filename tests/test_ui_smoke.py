@@ -12839,9 +12839,12 @@ def test_kkm_weekday_column_lists_days_on_the_left(qt_app, store):
     assert item is not None
     from PySide6.QtCore import Qt as _Qt
     assert not (item.flags() & _Qt.ItemFlag.ItemIsEditable)
-    # Вторая строка группы дня пустая (подпись только сверху).
-    assert table.item(1, 0) is not None
-    assert table.item(1, 0).text() == ""
+    # Ячейки группы дня объединены на все строки дата (просьба
+    # «объединить ячейки»): подпись одна на группу, по центру.
+    assert table.rowSpan(0, 0) == kinds
+    assert table.rowSpan(3 * kinds, 0) == kinds
+    # Под отдельной строкой группы отдельного элемента нет.
+    assert table.item(1, 0) is None
     # Месяц с другой сеткой недель — столбец по-прежнему Пн→Вс.
     view.set_month(date(2026, 12, 1))
     qt_app.processEvents()
@@ -12849,4 +12852,30 @@ def test_kkm_weekday_column_lists_days_on_the_left(qt_app, store):
         table.item(day_index * kinds, 0).text() for day_index in range(7)
     ]
     assert labels == ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+    window.close()
+
+
+def test_report_dialog_is_normal_window_without_close_button(qt_app, store):
+    """v0.89.27: «Отчет» — обычное окно, верхняя плашка не перекрыта.
+
+    Просьба: «Когда открыт отчет перекрыта верхняя плашка, должно
+    быть как в режиме поступление и оплаты; кнопку "закрыть" убрать».
+    """
+    from PySide6.QtWidgets import QPushButton
+
+    from oplata.app import MainWindow
+
+    window = MainWindow(store)
+    window.show()
+    qt_app.processEvents()
+    window.summary_view.report_button.click()
+    qt_app.processEvents()
+    dialog = window.summary_view.report_dialog
+    assert dialog.isVisible()
+    # Не максимизировано — верхняя плашка программы видна.
+    assert not dialog.isMaximized()
+    # Кнопки «Закрыть» внизу окна больше нет.
+    texts = [button.text() for button in dialog.findChildren(QPushButton)]
+    assert "Закрыть" not in texts
+    dialog.close()
     window.close()

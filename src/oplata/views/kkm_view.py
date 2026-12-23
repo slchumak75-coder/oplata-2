@@ -334,19 +334,19 @@ class KkmView(QWidget):
         try:
             self.table.setRowCount(rows)
             self.table.clearContents()
+            self.table.clearSpans()
             # v0.89.26: слева — столбец дней недели. Заполняется один
             # раз до цикла по блокам: иначе пустые слоты последней
             # недели затирают подписи, поставленные более ранними
-            # блоками. Подпись — в первой строке группы дня, фон
-            # колонки по умолчанию (столбец один на все ряды-недели).
+            # блоками. Ячейки группы дня **объединяются** на все строки
+            # дата (просьба: «объединить ячейки») — подпись по центру.
             for day_index in range(rows // len(kinds)):
-                for slot in range(len(kinds)):
-                    row = day_index * len(kinds) + slot
-                    self._put(
-                        row, 0,
-                        WEEKDAY_TITLES[day_index] if slot == 0 else "",
-                        align=Qt.AlignmentFlag.AlignCenter,
-                    )
+                first_row = day_index * len(kinds)
+                self.table.setSpan(first_row, 0, len(kinds), 1)
+                self._put(
+                    first_row, 0, WEEKDAY_TITLES[day_index],
+                    align=Qt.AlignmentFlag.AlignCenter,
+                )
             for block_index, block in enumerate(blocks):
                 first = _block_first_column(block_index)
                 for day_index, day in enumerate(block):

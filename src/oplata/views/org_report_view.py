@@ -111,7 +111,10 @@ class OrganizationReportDialog(QDialog):
             f"{self.TITLE} — {self.base_title}" if self.base_title else self.TITLE
         )
         self.resize(1100, 780)
-        self.setWindowState(Qt.WindowState.WindowMaximized)
+        # v0.89.27: без максимизации — окно не должно перекрывать
+        # верхнюю плашку (просьба: «должно быть как в режиме
+        # поступление и оплаты»); как у остальных окон программы —
+        # обычное окно по центру родителя.
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
@@ -191,9 +194,8 @@ class OrganizationReportDialog(QDialog):
         buttons.addWidget(self.restore_expense_button)
         buttons.addWidget(self.unlock_button)
         buttons.addWidget(self.save_changes_button)
-        close_button = QPushButton("Закрыть")
-        close_button.clicked.connect(self.accept)
-        buttons.addWidget(close_button)
+        # v0.89.27: кнопка «Закрыть» убрана по просьбе владельца —
+        # окно закрывается крестиком заголовка или Esc.
         root.addLayout(buttons)
 
         # Пустой текст в клетке — «не заполнено», а не ошибка ввода:
