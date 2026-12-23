@@ -6586,17 +6586,22 @@ def test_kkm_table_zebra_paints_whole_day_one_color(qt_app, store):
 
     # Недельная раскладка: 01.02 (воскресенье) — слот 6 первого
     # столбца (строки 24–27), 02.02 (понедельник) — слот 0 второго
-    # (строки 0–3), 03.02 — слот 1 второго (строки 4–7).
+    # (строки 0–3), 03.02 (вторник) — слот 1 второго (строки 4–7),
+    # 09.02 (понедельник) — слот 0 третьего (строки 0–3).
     second_first = _block_first_column(1)  # столбец недели 02–08.02
-    first_day = {day_color(row) for row in range(24, 28)}
-    second_day = {day_color(row, second_first) for row in range(0, 4)}
-    assert len(first_day) == 1 and len(second_day) == 1
-    # Соседние дни — разные цвета; тон светлый (из палитры программы).
-    assert first_day != second_day
-    assert (first_day | second_day) <= {ZEBRA_EVEN, ZEBRA_ODD}
-    # Цвет меняется по дням: через день — тот же (01.02 и 03.02).
-    assert day_color(24) == day_color(4, second_first)
-    assert day_color(24) != day_color(0, second_first)
+    third_first = _block_first_column(2)   # столбец недели 09–15.02
+    sunday = {day_color(row) for row in range(24, 28)}
+    monday = {day_color(row, second_first) for row in range(0, 4)}
+    tuesday = {day_color(row, second_first) for row in range(4, 8)}
+    monday_next = {day_color(row, third_first) for row in range(0, 4)}
+    assert len(sunday) == len(monday) == len(tuesday) == len(monday_next) == 1
+    # v0.89.27: зебра по дню недели — понедельник одного цвета,
+    # вторник другого, среда как понедельник (просьба владельца);
+    # один день — один цвет (все строки дня), тон из палитры.
+    assert monday != tuesday          # вторник — другой цвет
+    assert monday_next == monday      # понедельник следующей недели — тот же
+    assert sunday == monday           # воскресенье — как понедельник (чётный)
+    assert (sunday | monday | tuesday) <= {ZEBRA_EVEN, ZEBRA_ODD}
     # Заливка стоит во всех столбцах недель (слот понедельника).
     for block in (1, 2, 4):
         first = _block_first_column(block)
