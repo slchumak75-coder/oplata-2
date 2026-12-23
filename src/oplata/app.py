@@ -53,6 +53,7 @@ from .access import (
     IDX_DATA,
     IDX_KKM,
     IDX_RECEIPTS,
+    IDX_REPORT,
     IDX_SUPPLIERS,
     Access,
 )
@@ -107,6 +108,7 @@ from .views.week_view import WeekView
 NAV_TITLES = (
     "Поступление и оплаты",
     "Отчеты ККМ",  # v0.42.0: реестр отчётов кассы за месяц
+    "Отчет",  # v0.89.28: была отдельным окном, стала вкладкой
     "Поставщики",
     "Покупатели",
     "Конфигурация",  # v0.14.0: прежняя вкладка «Данные»
@@ -294,10 +296,28 @@ class MainWindow(QMainWindow):
         # данных обновляет её (v0.15.0).
         self.store.on_saved.append(self.summary_view.refresh)
 
+        # v0.89.28: «Отчет» — полноценная вкладка, а не отдельное окно
+        # (просьба: «должно быть не отдельное окно, а полноценная
+        # вкладка как все остальные»). Содержимое то же самое —
+        # OrganizationReportDialog, встроенный в стек без флагов окна.
+        from .views.org_report_view import OrganizationReportDialog
+
+        self.report_page = OrganizationReportDialog(
+            self.store, self._today, self,
+            read_only=not self.access.can_edit,
+        )
+        self.report_page.setWindowFlags(Qt.Widget)
+        self.summary_view.report_dialog = self.report_page
+        # refresh на сохранении НЕ подключаем: цикл store ↔ страница
+        # не даёт окну собраться GC (память росла на ~10 МБ/тест).
+        # Свежими «Отчет» держат refresh_all_views и pull_external_changes.
+        self.summary_view.on_open_report = self._open_report_page
+
         self.stack = QStackedWidget()
         for view in (
             self.receipts_view,
             self.kkm_view,
+            self.report_page,
             self.suppliers_view,
             self.customers_view,
             self.data_view,
@@ -375,7 +395,14 @@ class MainWindow(QMainWindow):
         self.nav_group.setExclusive(True)
         self.nav_buttons: list[QPushButton] = []
         for index, title in enumerate(NAV_TITLES):
-            btn = QPushButton(title)
+            # v0.89.28: «Отчет» — вкладка: используем ту же кнопку,
+            # что и раньше (атрибут summary_view.report_button её ищут
+            # тесты и обработчик), но с галочкой и в общей группе.
+            if index == IDX_REPORT:
+                btn = self.summary_view.report_button
+                btn.setText(title)
+            else:
+                btn = QPushButton(title)
             btn.setCheckable(True)
             btn.clicked.connect(lambda _checked=False, i=index: self.show_page(i))
             self.nav_group.addButton(btn)
@@ -388,10 +415,6 @@ class MainWindow(QMainWindow):
                 btn.setVisible(False)
             else:
                 layout.addWidget(btn)
-                # v0.89.25: «Отчет» — на верхнюю плашку, справа от
-                # вкладки «Отчеты ККМ» (просьба пользователя).
-                if index == IDX_KKM:
-                    layout.addWidget(self.summary_view.report_button)
 
         # v0.17.0: переключатель базы — на свободном поле справа от
         # вкладок. Шрифт вдвое крупнее, чем у вкладок («Конфигурация»);
@@ -562,8 +585,10 @@ class MainWindow(QMainWindow):
             dialog.close()
         self._journal_dialogs.clear()
         report = getattr(self.summary_view, "report_dialog", None)
-        if report is not None and report.isVisible():
-            report.close()
+        if report is not None:
+            # v0.89.28: «Отчет» — вкладка, а не окно: не закрываем
+            # (вкладка останется пустой), а перерисовываем.
+            report.refresh()
 
     def _recompute_due_dates_now(self) -> None:
         """Перенести записанные сроки с выходных и сохранить базу (ADR-136)."""
@@ -1716,9 +1741,16 @@ class MainWindow(QMainWindow):
         self.suppliers_view.refresh()
         self.customers_view.refresh()
         self.summary_view.refresh()
+        self.report_page.refresh()
         self.data_view.refresh()
 
     # -------------------------------------------------------------- навигация
+    def _open_report_page(self) -> None:
+        """Показать вкладку «Отчет» свежей (v0.89.28)."""
+
+        self.report_page.refresh()
+        self.show_page(IDX_REPORT)
+
     def show_page(self, index: int) -> None:
         """Показать вкладку с учётом прав и пароля на «Конфигурацию»."""
 
@@ -1759,7 +1791,9 @@ class MainWindow(QMainWindow):
         # v0.50.0: «Конфигурация» открывается по паролю любому
         # пользователю, даже если его роль этой вкладки не دارد
         # (просьба пользователя: кнопка видна на плашке всегда).
-        if index not in self.access.pages and not (
+        # v0.89.28: «Отчет» — вкладка без права (кнопка «Отчет»
+        # раньше была видна всем): пропускаем проверку для IDX_REPORT.
+        if index not in self.access.pages and index != IDX_REPORT and not (
             index == IDX_DATA and self._config_unlocked
         ):
             return
@@ -1767,6 +1801,12 @@ class MainWindow(QMainWindow):
         # — работаем полностью, нет (или ушли с вкладки) — по роли.
         self._apply_config_rights()
         self.stack.setCurrentIndex(index)
+        # v0.89.28: страницу могли скрыть close() (тесты закрывают
+        # «Отчет» как раньше окно); setCurrentIndex на тот же индекс
+        # не показывает её заново — показываем явно.
+        current = self.stack.currentWidget()
+        if current is not None and not current.isVisible():
+            current.show()
         self._refresh_update_dialog_access()
         # v0.87.0: «Конфигурация» сама закроется после 5 минут
         # бездействия — пароль не останется висеть открытым.
@@ -2062,7 +2102,8 @@ class MainWindow(QMainWindow):
             # v0.75.0: «Конфигурация» больше не вкладка — кнопка в
             # шапке для неё не показывается никогда.
             btn.setVisible(
-                index != IDX_DATA and index in self.access.pages
+                index != IDX_DATA
+                and (index in self.access.pages or index == IDX_REPORT)
             )
         # Переключатель базы — только тем, кому доступны обе базы.
         self.base_button.setVisible(self.access.can_switch_base)
@@ -2116,8 +2157,13 @@ class MainWindow(QMainWindow):
         # Текущая вкладка могла стать недоступной — показываем первую из
         # разрешённых. v0.50.0: с открытой по паролю «Конфигурацией»
         # этого не делаем, иначе смена пользователя выкидывала бы с неё.
-        if self.stack.currentIndex() not in self.access.pages and not (
-            self.stack.currentIndex() == IDX_DATA and self._config_unlocked
+        if (
+            self.stack.currentIndex() not in self.access.pages
+            # v0.89.28: «Отчет» — вкладка без права, не выкидываем с неё.
+            and self.stack.currentIndex() != IDX_REPORT
+            and not (
+                self.stack.currentIndex() == IDX_DATA and self._config_unlocked
+            )
         ):
             first = self.access.pages[0]
             self.stack.setCurrentIndex(first)

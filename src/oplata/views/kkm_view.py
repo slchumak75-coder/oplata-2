@@ -441,6 +441,13 @@ class KkmView(QWidget):
                     self.table.setColumnWidth(first + COLUMNS_PER_BLOCK, gap)
             return
         self.table.resizeColumnsToContents()
+        # v0.89.28: столбец дней недели — не уже ``WEEKDAY_WIDTH``:
+        # resizeColumnsToContents меряет объединённые ячейки плохо
+        # (колонка схлопывалась до ~20 точек, и подписи Пн/Ср/Чт/Пт/Сб
+        # обрезались в «…» — «не поместились дни, только точки»).
+        self.table.setColumnWidth(
+            0, max(WEEKDAY_WIDTH, self.table.columnWidth(0))
+        )
         # v0.47.0: вертикальная полоса прокрутки (она появляется в окне
         # в половину экрана) занимает часть ширины. Если её видимость
         # изменилась, ширины считаются заново — по новому ``viewport``.

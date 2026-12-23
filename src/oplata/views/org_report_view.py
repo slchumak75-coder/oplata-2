@@ -402,6 +402,14 @@ class OrganizationReportDialog(QDialog):
         for column in range(COL_FIRST_QUARTER, count):
             table.setColumnWidth(column, max(share, 80))
 
+    def keyPressEvent(self, event):  # noqa: N802 - имя из Qt
+        """Esc закрывает только настоящое окно (v0.89.28: вкладка — нет)."""
+
+        if event.key() == Qt.Key.Key_Escape and not self.isWindow():
+            event.ignore()
+            return
+        super().keyPressEvent(event)
+
     def showEvent(self, event):  # noqa: N802 - имя из Qt
         """Разложить столбцы, когда окно получило настоящий размер."""
 
@@ -496,6 +504,14 @@ class OrganizationReportDialog(QDialog):
         return report_calc.organization_report(self.store.data, self.current_year())
 
     def refresh(self) -> None:
+        # v0.89.28: вкладка живёт дольше окна — после смены базы
+        # заголовок и подпись базы должны обновиться.
+        self.base_title = BASE_TITLES.get(self.store.base_key, "")
+        self.setWindowTitle(
+            f"{self.TITLE} — {self.base_title}"
+            if self.base_title
+            else self.TITLE
+        )
         self._updating = getattr(self, "_updating", False)
         data = self.report()
         period = f"Отчет за {data.year} год"

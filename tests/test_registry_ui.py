@@ -394,7 +394,7 @@ def test_header_fits_import_buttons_on_narrow_and_wide_windows(qt_app, tmp_path,
             assert window._header_compact is compact
         assert window.statement_button.parentWidget() is window.registry_button.parentWidget()
         assert window.statement_button.geometry().right() < window.registry_button.geometry().left()
-        for button in [*window.nav_buttons[:4], window.base_button,
+        for button in [*window.nav_buttons[:5], window.base_button,
                        window.statement_button, window.registry_button, window.update_button]:
             assert button.width() >= button.fontMetrics().horizontalAdvance(button.text()) + 8
     window.close()

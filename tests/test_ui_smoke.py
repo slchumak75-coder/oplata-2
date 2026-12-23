@@ -138,12 +138,13 @@ def test_main_window_all_pages(qt_app, store):
     assert [button.text() for button in window.nav_buttons] == [
         "Поступление и оплаты",
         "Отчеты ККМ",  # v0.42.0: между «Поступление…» и «Поставщики»
+        "Отчет",  # v0.89.28: была отдельным окном, стала вкладкой
         "Поставщики",
         "Покупатели",
         "Конфигурация",  # v0.14.0: прежняя вкладка «Данные»
     ]
-    # v0.42.0: пять вкладок — добавились «Отчеты ККМ».
-    assert window.stack.count() == 5
+    # v0.89.28: шесть вкладок — добавился «Отчет».
+    assert window.stack.count() == 6
     # Вкладка «Поступление и оплаты»: два блока один под другим, в каждом
     # таблица с колонками дней недели (v0.38.0: колонки «Сумма» нет).
     view = window.receipts_view
@@ -3822,6 +3823,7 @@ def test_user_rights_limit_pages_base_and_input(qt_app, store, monkeypatch, tmp_
     assert [b.text() for b in window.nav_buttons if not b.isHidden()] == [
         "Поступление и оплаты",
         "Отчеты ККМ",  # v0.42.0
+        "Отчет",  # v0.89.28
         "Поставщики",
         "Покупатели",
     ]
@@ -3836,8 +3838,8 @@ def test_user_rights_limit_pages_base_and_input(qt_app, store, monkeypatch, tmp_
     qt_app.processEvents()
     # Руководитель видит все вкладки, но без права ввода.
     # Руководитель видит все четыре вкладки; «Конфигурация» — в меню «+».
-    assert all(not b.isHidden() for b in window.nav_buttons[:4])
-    assert window.nav_buttons[4].isHidden()
+    assert all(not b.isHidden() for b in window.nav_buttons[:5])
+    assert window.nav_buttons[5].isHidden()
     assert window.suppliers_view.read_only is True
     assert window.kkm_view.read_only is True
     assert window.receipts_view.incoming.read_only is True
@@ -3854,6 +3856,7 @@ def test_user_rights_limit_pages_base_and_input(qt_app, store, monkeypatch, tmp_
     # v0.50.0: кнопка «Конфигурация» видна и у него (просьба
     # пользователя) — вкладка по-прежнему за паролем.
     assert [b.text() for b in window.nav_buttons if not b.isHidden()] == [
+        "Отчет",  # v0.89.28: «Отчет» был доступен всем (кнопкой)
         "Покупатели",
     ]
     assert window.base_button.isHidden()
@@ -3866,6 +3869,7 @@ def test_user_rights_limit_pages_base_and_input(qt_app, store, monkeypatch, tmp_
     qt_app.processEvents()
     assert store.base_key == "korelichi"
     assert [b.text() for b in window.nav_buttons if not b.isHidden()] == [
+        "Отчет",  # v0.89.28
         "Покупатели",
     ]
     # v0.76.0: «Конфигурация» доступна всем, но из меню «База».
@@ -11629,6 +11633,7 @@ def test_base_menu_and_plus_button_hold_base_actions(qt_app, store):
     assert [b.text() for b in window.nav_buttons if not b.isHidden()] == [
         "Поступление и оплаты",
         "Отчеты ККМ",
+        "Отчет",  # v0.89.28
         "Поставщики",
         "Покупатели",
     ]
@@ -12857,6 +12862,22 @@ def test_kkm_weekday_column_lists_days_on_the_left(qt_app, store):
         table.item(day_index * kinds, 0).text() for day_index in range(7)
     ]
     assert labels == ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+    # v0.89.28: ширина — не меньше44 в обеих базах: у КОРЕЛИЧИ
+    # resizeColumnsToContents схлопывал объединённую колонку до ~20
+    # и подписи обрезались в «…» («не поместились дни, только точки»).
+    from oplata.views.kkm_view import WEEKDAY_WIDTH
+    assert table.columnWidth(0) >= WEEKDAY_WIDTH
+    window.base_button.click()
+    qt_app.processEvents()
+    view.refresh()
+    qt_app.processEvents()
+    assert view.table.columnWidth(0) >= WEEKDAY_WIDTH
+    kinds_kor = len(KKM_DAY_KINDS["korelichi"])
+    labels = [
+        view.table.item(day_index * kinds_kor, 0).text()
+        for day_index in range(7)
+    ]
+    assert labels == ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
     window.close()
 
 
@@ -12868,6 +12889,7 @@ def test_report_dialog_is_normal_window_without_close_button(qt_app, store):
     """
     from PySide6.QtWidgets import QPushButton
 
+    from oplata.access import IDX_REPORT
     from oplata.app import MainWindow
 
     window = MainWindow(store)
@@ -12876,11 +12898,14 @@ def test_report_dialog_is_normal_window_without_close_button(qt_app, store):
     window.summary_view.report_button.click()
     qt_app.processEvents()
     dialog = window.summary_view.report_dialog
+    # v0.89.28: это вкладка в стеке главного окна, не отдельное окно.
+    assert window.stack.currentWidget() is dialog
+    assert window.stack.currentIndex() == IDX_REPORT
+    assert not dialog.isWindow()
     assert dialog.isVisible()
     # Не максимизировано — верхняя плашка программы видна.
     assert not dialog.isMaximized()
     # Кнопки «Закрыть» внизу окна больше нет.
     texts = [button.text() for button in dialog.findChildren(QPushButton)]
     assert "Закрыть" not in texts
-    dialog.close()
     window.close()

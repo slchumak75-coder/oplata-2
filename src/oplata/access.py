@@ -39,10 +39,14 @@ from .storage import (
 # Индексы вкладок главного окна (должны совпадать с app.NAV_TITLES).
 # v0.42.0: между «Поступление и оплаты» и «Поставщики» встала вкладка
 # «Отчеты ККМ» (IDX_KKM), поэтому «Поставщики» и «Покупатели» сдвинулись.
-IDX_RECEIPTS, IDX_KKM, IDX_SUPPLIERS, IDX_CUSTOMERS, IDX_DATA = range(5)
+# v0.89.28: «Отчет» стал вкладкой (IDX_REPORT, сразу после ККМ).
+# Это НЕ право: кнопка «Отчет» раньше была видна всем, и вкладка тоже
+# (её нет в ALL_PAGES — вкладка видна всегда).
+IDX_RECEIPTS, IDX_KKM, IDX_REPORT, IDX_SUPPLIERS, IDX_CUSTOMERS, IDX_DATA = range(6)
 PAGE_TITLES = (
     "Поступление и оплаты",
     "Отчеты ККМ",
+    "Отчет",
     "Поставщики",
     "Покупатели",
     "Конфигурация",
@@ -50,7 +54,9 @@ PAGE_TITLES = (
 # v0.42.0: в файле пользователей вкладки хранятся **именами**, а не
 # номерами: вставка новой вкладки в середину больше не сдвигает права.
 # Прежние файлы (числа) читаются и переводятся по OLD_PAGE_KEYS.
-PAGE_KEYS = ("receipts", "kkm", "suppliers", "customers", "data")
+# «report» — заглушка позиции: в права не пишется (IDX_REPORT не в
+# ALL_PAGES), но держит номера после неё совпадающими с вкладками.
+PAGE_KEYS = ("receipts", "kkm", "report", "suppliers", "customers", "data")
 OLD_PAGE_KEYS = ("receipts", "suppliers", "customers", "data")
 ALL_PAGES = (IDX_RECEIPTS, IDX_KKM, IDX_SUPPLIERS, IDX_CUSTOMERS, IDX_DATA)
 

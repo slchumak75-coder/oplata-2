@@ -344,7 +344,10 @@ def test_pending_report_cell_is_saved_to_original_base_before_switch(qt_app, sto
     QTest.mouseClick(window.base_button, Qt.MouseButton.LeftButton)
     qt_app.processEvents()
     assert store.base_key == storage.BASE_KORELICHI
-    assert not dialog.isVisible()
+    # v0.89.28: «Отчет» — вкладка, она не закрывается при смене базы,
+    # а показывает уже новую базу.
+    assert dialog.isVisible()
+    assert "КОРЕЛИЧИ" in dialog.windowTitle()
     assert store.data.org_report.quarter(year, "incoming_vat", 0) == ""
     saved = storage.DataStore(base_key=storage.BASE_MIR)
     assert saved.data.org_report.quarter(year, "incoming_vat", 0) == "88,00"
@@ -1030,10 +1033,10 @@ def test_sync_can_refresh_while_read_only_report_is_active(qt_app, store):
     window.summary_view.report_button.click()
     report = window.summary_view.report_dialog
     report.activateWindow()
-    qt_app.setActiveWindow(report)
     qt_app.processEvents()
-    assert report.isActiveWindow()
-    assert not window.isActiveWindow()
+    # v0.89.28: «Отчет» — вкладка главного окна, а не отдельное окно:
+    # главный окно остаётся активным, важна сама открытая вкладка.
+    assert report.isVisible()
     year = report.current_year()
     writer = storage.DataStore(base_key=storage.BASE_MIR)
     writer.data.org_report.set_quarter(year, "incoming_vat", 0, "19,00")
